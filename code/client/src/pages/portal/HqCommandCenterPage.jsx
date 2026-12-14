@@ -96,7 +96,7 @@ export const HqCommandCenterPage = () => {
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">Trung Tâm Điều Hành HQ</h1>
           <p className="mt-1 max-w-3xl text-xs text-slate-400">
-            Tập trung các yêu cầu đang chờ HQ xử lý. Các nghiệp vụ chi nhánh được theo dõi tại trang chuyên trách.
+            Tổng hợp các đầu việc đang chờ trụ sở xử lý: duyệt yêu cầu cấp hàng, phê duyệt chi tiêu và đối soát toàn chuỗi.
           </p>
           <p className="mt-1 text-[11px] text-slate-500">Cập nhật lần cuối: {formatUpdatedAt(data?.generatedAt)}</p>
         </div>

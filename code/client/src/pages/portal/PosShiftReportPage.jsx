@@ -284,10 +284,12 @@ export const PosShiftReportPage = () => {
         <div>
           <h1 className="text-xl font-black text-white flex items-center gap-2.5">
             <Coins className="w-5 h-5 text-amber-400" />
-            Báo Cáo Két Tiền &amp; Ca Thu Ngân POS
+            {isManagerOrAdmin ? 'Ca, Quỹ & Chi Phí (OPEX)' : 'Ca Thu Ngân & Quỹ Tiền'}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Theo dõi dòng tiền mặt tại từng quầy thu ngân, phát hiện chênh lệch quỹ và đối soát kiểm đếm ca chốt
+            {isManagerOrAdmin
+              ? 'Theo dõi dòng tiền mặt tại quầy, đối soát chốt ca thu ngân và quản lý phiếu chi vận hành (OPEX) của chi nhánh'
+              : 'Theo dõi dòng tiền mặt tại từng quầy thu ngân, phát hiện chênh lệch quỹ và đối soát kiểm đếm ca chốt'}
           </p>
         </div>
 
@@ -622,21 +624,21 @@ export const PosShiftReportPage = () => {
       )}
 
       {/* Data Table */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-950 text-slate-400 uppercase text-[11px] font-bold border-b border-slate-800">
+            <thead className="bg-slate-950/90 text-slate-400 uppercase tracking-wider text-[11px] font-bold border-b border-slate-800">
               <tr>
-                <th className="py-3.5 px-4">Mã Ca Trực</th>
-                <th className="py-3.5 px-4">Chi Nhánh &amp; Thu Ngân</th>
-                <th className="py-3.5 px-4">Thời Gian Ca</th>
-                <th className="py-3.5 px-4 text-right">Tiền Đầu Ca</th>
-                <th className="py-3.5 px-4 text-right">Thu Tiền Mặt</th>
-                <th className="py-3.5 px-4 text-right">Đã Rút Nộp</th>
-                <th className="py-3.5 px-4 text-right">Đếm Thực Tế</th>
-                <th className="py-3.5 px-4 text-center">Chênh Lệch Quỹ</th>
-                <th className="py-3.5 px-4 text-center">Trạng Thái</th>
-                <th className="py-3.5 px-4 text-right">Thao Tác</th>
+                <th className="py-3 px-4">Mã Ca Trực</th>
+                <th className="py-3 px-4">Chi Nhánh &amp; Thu Ngân</th>
+                <th className="py-3 px-4">Thời Gian Ca</th>
+                <th className="py-3 px-4 text-right">Tiền Đầu Ca</th>
+                <th className="py-3 px-4 text-right">Thu Tiền Mặt</th>
+                <th className="py-3 px-4 text-right">Đã Rút Nộp</th>
+                <th className="py-3 px-4 text-right">Đếm Thực Tế</th>
+                <th className="py-3 px-4 text-center">Chênh Lệch Quỹ</th>
+                <th className="py-3 px-4 text-center">Trạng Thái</th>
+                <th className="py-3 px-4 text-right">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -765,7 +767,7 @@ export const PosShiftReportPage = () => {
                               <button
                                 type="button"
                                 onClick={() => openForceCloseModal(shift)}
-                                className="px-2.5 py-1 rounded-lg bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                                 title="Quản lý chốt ca hộ thu ngân"
                               >
                                 <Lock className="w-3 h-3" />
@@ -775,20 +777,14 @@ export const PosShiftReportPage = () => {
                             <button
                               type="button"
                               onClick={() => setPrintShift(shift)}
-                              className="px-2.5 py-1 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700/80 inline-flex items-center transition-colors cursor-pointer"
                               title="In biên bản bàn giao ca"
                             >
                               <Printer className="w-3.5 h-3.5" />
-                              <span>In</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => toggleExpandShift(shift)}
-                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            >
-                              {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                              <span>{isExpanded ? 'Thu gọn' : 'Chi tiết'}</span>
-                            </button>
+                            <span className="p-1.5 rounded-lg bg-slate-800/80 text-slate-300 border border-slate-700/80 inline-flex items-center">
+                              {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-blue-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                            </span>
                           </div>
                         </td>
                       </tr>
@@ -1194,7 +1190,12 @@ export const PosShiftReportPage = () => {
 
       {/* Quick Discrepancy Resolution Modal (from Live Monitor Banner) */}
       {resolveModalShift && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setResolveModalShift(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4"
+        >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-black text-white">
@@ -1301,7 +1302,12 @@ export const PosShiftReportPage = () => {
 
       {/* Manager Force Close Open Shift Modal */}
       {closeModalShift && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCloseModalShift(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4"
+        >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-800 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-black text-white">

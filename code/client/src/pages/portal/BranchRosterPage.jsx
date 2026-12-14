@@ -587,10 +587,10 @@ export const BranchRosterPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
             <Calendar className="w-4 h-4" />
-            <span>Phân Ca &amp; Chấm Công • UC-BM-09</span>
+            <span>Phân Ca &amp; Chấm Công</span>
           </div>
           <h1 className="text-xl font-black text-white">
-            Lịch Phân Ca Tuần &amp; Chấm Công (Google Calendar View)
+            Lịch Ca &amp; Chấm Công
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             Tuần từ <strong className="text-slate-200">{weekDays[0].displayDate}</strong> đến{' '}
@@ -1309,7 +1309,12 @@ export const BranchRosterPage = () => {
             !(s.dateStr === swapTargetShift.dateStr && s.shiftType === swapTargetShift.shiftType)
         );
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setSwapTargetShift(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          >
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-white">

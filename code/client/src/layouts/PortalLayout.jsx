@@ -128,57 +128,49 @@ export const PortalLayout = () => {
   const operationsLinks = [
     {
       to: '/portal/pos',
-      label: 'Web POS Thu Ngân',
-      badge: 'F9',
+      label: 'Bán Hàng Tại Quầy (POS)',
       icon: ShoppingBag,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/inventory',
-      label: 'Kho Chi Nhánh',
-      badge: '5-in-1',
+      label: 'Tồn Kho Chi Nhánh',
       icon: Layers,
       roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/warranty-reception',
       label: 'Tiếp Nhận Bảo Hành',
-      badge: 'E-Warranty',
       icon: Wrench,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/branch/orders',
       label: 'Đơn Hàng Chi Nhánh',
-      badge: 'POS & B2C',
       icon: ShoppingBag,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/admin/orders-dispatch',
-      label: 'Điều Phối Đơn B2C',
-      badge: 'SLA',
+      label: 'Điều Phối Đơn Online',
       icon: Truck,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/shifts',
-      label: 'Két Tiền & Ca Thu Ngân',
-      badge: 'Kiểm quỹ',
+      label: userRole === 'STAFF' ? 'Ca Thu Ngân & Quỹ Tiền' : 'Ca, Quỹ & Chi Phí (OPEX)',
       icon: Coins,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/my-performance',
-      label: 'Doanh Số Cá Nhân',
-      badge: 'KPI',
+      label: 'Doanh Số & Thưởng Cá Nhân',
       icon: BarChart3,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/manager/approvals',
-      label: userRole === 'STAFF' ? 'Yêu Cầu Đã Gửi' : 'Phê Duyệt Đặc Quyền',
-      badge: 'Duyệt',
+      label: userRole === 'STAFF' ? 'Yêu Cầu Chờ Duyệt' : 'Phê Duyệt Yêu Cầu',
       icon: ShieldCheck,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     }
@@ -188,123 +180,110 @@ export const PortalLayout = () => {
     {
       to: '/portal/hq/command-center',
       label: 'Trung Tâm Điều Hành HQ',
-      badge: 'Red Alert',
       icon: BellRing,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/hq/procurement',
-      label: 'Kho Tổng & NCC',
-      badge: 'PO / Công nợ',
+      label: 'Kho Tổng & Nhà Cung Cấp',
       icon: Truck,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/hq/supply-chain',
-      label: 'Chuỗi Cung Ứng Min/Max',
-      badge: 'Auto / 30d',
+      label: 'Điều Phối & Dự Báo Hàng',
       icon: ArrowLeftRight,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/branch/staff',
-      label: 'Nhân Sự & KPI Đội Ngũ',
-      badge: 'Team',
+      label: 'Nhân Sự & KPI Chi Nhánh',
       icon: Users,
       roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/branch/analytics',
-      label: 'Chiến Lược Chi Nhánh',
-      badge: 'BI+',
+      label: 'Báo Cáo & Phân Tích Chi Nhánh',
       icon: BarChart3,
       roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/branch/complaints',
-      label: 'Khiếu Nại & Chăm Sóc',
-      badge: 'SLA',
+      label: 'Khiếu Nại & Hậu Mãi',
       icon: AlertTriangle,
       roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/branch/roster',
       label: 'Lịch Ca & Chấm Công',
-      badge: 'Ca tuần',
       icon: Calendar,
       roles: ['STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/settlements',
-      label: 'Đối Soát & Bù Trừ Chuỗi',
-      badge: 'Clearing',
+      label: 'Đối Soát Liên Chi Nhánh',
       icon: CreditCard,
       roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     },
     {
       to: '/portal/admin/products',
-      label: 'Quản Trị Sản Phẩm',
-      badge: 'Dynamic',
+      label: 'Danh Mục Sản Phẩm',
       icon: Box,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/admin/import-serials',
-      label: 'Nạp Tồn Đầu Kỳ (Excel)',
-      badge: 'Day-0',
+      label: 'Nhập Tồn Kho Excel',
       icon: Barcode,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/admin/branches-rbac',
-      label: 'Chi Nhánh & RBAC',
-      badge: 'Hệ thống',
+      label: 'Chi Nhánh & Phân Quyền',
       icon: Store,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/admin/analytics',
-      label: 'Báo Cáo Doanh Thu',
-      badge: 'BI & Forecast',
+      label: 'Báo Cáo Doanh Thu & Lãi Lỗ',
       icon: BarChart3,
       roles: ['SUPER_ADMIN']
     },
     {
       to: '/portal/admin/audit-logs',
-      label: 'Nhật Ký & Kiểm Toán',
-      badge: '5W1H',
+      label: 'Nhật Ký Hệ Thống',
       icon: ShieldAlert,
       roles: ['SUPER_ADMIN']
     }
   ].filter((item) => item.roles.includes(userRole));
 
   const superAdminExecutiveLinks = [
-    { to: '/portal/hq/command-center', label: 'Trung Tâm Điều Hành HQ', badge: 'Red Alert', icon: BellRing },
-    { to: '/portal/admin/analytics', label: 'Báo Cáo Doanh Thu', badge: 'BI & Forecast', icon: BarChart3 },
-    { to: '/portal/settlements', label: 'Đối Soát & Bù Trừ Chuỗi', badge: 'Clearing', icon: CreditCard },
-    { to: '/portal/admin/audit-logs', label: 'Nhật Ký & Kiểm Toán', badge: '5W1H', icon: ShieldAlert }
+    { to: '/portal/hq/command-center', label: 'Trung Tâm Điều Hành HQ', icon: BellRing },
+    { to: '/portal/admin/analytics', label: 'Báo Cáo Doanh Thu & Lãi Lỗ', icon: BarChart3 },
+    { to: '/portal/settlements', label: 'Đối Soát Liên Chi Nhánh', icon: CreditCard },
+    { to: '/portal/admin/audit-logs', label: 'Nhật Ký Hệ Thống', icon: ShieldAlert }
   ];
 
   const superAdminSupplyLinks = [
-    { to: '/portal/hq/procurement', label: 'Kho Tổng & NCC', badge: 'PO / Công nợ', icon: Truck },
-    { to: '/portal/hq/supply-chain', label: 'Chuỗi Cung Ứng Min/Max', badge: 'Auto / 30d', icon: ArrowLeftRight },
-    { to: '/portal/admin/orders-dispatch', label: 'Điều Phối Đơn B2C', badge: 'SLA', icon: Truck }
+    { to: '/portal/hq/procurement', label: 'Kho Tổng & Nhà Cung Cấp', icon: Truck },
+    { to: '/portal/hq/supply-chain', label: 'Điều Phối & Dự Báo Hàng', icon: ArrowLeftRight },
+    { to: '/portal/admin/orders-dispatch', label: 'Điều Phối Đơn Online', icon: Truck }
   ];
 
   const superAdminMasterLinks = [
-    { to: '/portal/admin/products', label: 'Quản Trị Sản Phẩm', badge: 'Dynamic', icon: Box },
-    { to: '/portal/admin/branches-rbac', label: 'Chi Nhánh & RBAC', badge: 'Hệ thống', icon: Store },
-    { to: '/portal/admin/import-serials', label: 'Nạp Tồn Đầu Kỳ (Excel)', badge: 'Day-0', icon: Barcode }
+    { to: '/portal/admin/products', label: 'Danh Mục Sản Phẩm', icon: Box },
+    { to: '/portal/admin/branches-rbac', label: 'Chi Nhánh & Phân Quyền', icon: Store },
+    { to: '/portal/admin/import-serials', label: 'Nhập Tồn Kho Excel', icon: Barcode }
   ];
 
   const superAdminBranchMonitorLinks = [
-    { to: '/portal/inventory', label: 'Kho Chi Nhánh', badge: '5-in-1', icon: Layers },
-    { to: '/portal/branch/orders', label: 'Đơn Hàng Chi Nhánh', badge: 'POS & B2C', icon: ShoppingBag },
-    { to: '/portal/shifts', label: 'Két Tiền & Ca Thu Ngân', badge: 'Kiểm quỹ', icon: Coins },
-    { to: '/portal/manager/approvals', label: 'Phê Duyệt Đặc Quyền', badge: 'Duyệt', icon: ShieldCheck }
+    { to: '/portal/inventory', label: 'Tồn Kho Chi Nhánh', icon: Layers },
+    { to: '/portal/branch/orders', label: 'Đơn Hàng Chi Nhánh', icon: ShoppingBag },
+    { to: '/portal/shifts', label: 'Ca, Quỹ & Chi Phí (OPEX)', icon: Coins },
+    { to: '/portal/manager/approvals', label: 'Phê Duyệt Yêu Cầu', icon: ShieldCheck }
   ];
 
-  const renderNavLink = (item, badgeColor = 'text-slate-300') => {
+  const renderNavLink = (item) => {
     const Icon = item.icon;
     return (
       <NavLink
@@ -312,22 +291,17 @@ export const PortalLayout = () => {
         to={item.to}
         onClick={() => setSidebarOpen(false)}
         className={({ isActive }) =>
-          `flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+          `flex items-center px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
             isActive
               ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/25'
               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
           }`
         }
       >
-        <div className="flex items-center gap-2.5">
-          <Icon className="w-4 h-4" />
-          <span>{item.label}</span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Icon className="w-4 h-4 shrink-0" />
+          <span className="truncate">{item.label}</span>
         </div>
-        {item.badge && (
-          <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-slate-950/60 ${badgeColor}`}>
-            {item.badge}
-          </span>
-        )}
       </NavLink>
     );
   };
@@ -383,7 +357,7 @@ export const PortalLayout = () => {
                     <span>Điều hành &amp; Báo cáo</span>
                   </div>
                   <nav className="space-y-1 mt-1">
-                    {superAdminExecutiveLinks.map((item) => renderNavLink(item, 'text-cyan-300'))}
+                    {superAdminExecutiveLinks.map((item) => renderNavLink(item))}
                   </nav>
                 </div>
 
@@ -438,10 +412,10 @@ export const PortalLayout = () => {
                   <div>
                     <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-400/90 flex items-center gap-1">
                       <ShieldCheck className="w-3 h-3" />
-                      <span>Điều vận đơn hàng B2C</span>
+                      <span>Quản lý &amp; Vận hành Chi Nhánh</span>
                     </div>
                     <nav className="space-y-1 mt-1">
-                      {hqAdminLinks.map((item) => renderNavLink(item, 'text-cyan-300'))}
+                      {hqAdminLinks.map((item) => renderNavLink(item))}
                     </nav>
                   </div>
                 )}
@@ -452,13 +426,10 @@ export const PortalLayout = () => {
             <div className="pt-2 border-t border-slate-800">
               <NavLink
                 to="/"
-                className="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
+                className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:bg-slate-800 hover:text-slate-200 transition-colors"
               >
-                <div className="flex items-center gap-2.5">
-                  <ExternalLink className="w-4 h-4 text-slate-400" />
-                  <span>Storefront B2C</span>
-                </div>
-                <span className="text-[10px] text-slate-500">Mở web</span>
+                <ExternalLink className="w-4 h-4 text-slate-400" />
+                <span>Trang Bán Hàng</span>
               </NavLink>
             </div>
           </div>

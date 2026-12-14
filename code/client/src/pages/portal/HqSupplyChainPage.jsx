@@ -26,6 +26,7 @@ export const HqSupplyChainPage = () => {
   const [thresholds, setThresholds] = useState([]);
   const [branches, setBranches] = useState([]);
   const [branchFilter, setBranchFilter] = useState('ALL');
+  const [replenishSourceFilter, setReplenishSourceFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRepKeys, setSelectedRepKeys] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
@@ -277,6 +278,8 @@ export const HqSupplyChainPage = () => {
     const q = searchTerm.trim().toLowerCase();
     return replenishments.filter((sug) => {
       if (branchFilter !== 'ALL' && String(sug.destinationBranchId) !== String(branchFilter)) return false;
+      if (replenishSourceFilter === 'HQ_AVAILABLE' && !sug.canFulfillFromHq) return false;
+      if (replenishSourceFilter === 'NEED_PO' && sug.canFulfillFromHq) return false;
       if (!q) return true;
       return (
         sug.productName?.toLowerCase().includes(q) ||
@@ -285,7 +288,7 @@ export const HqSupplyChainPage = () => {
         sug.destinationBranchName?.toLowerCase().includes(q)
       );
     });
-  }, [replenishments, branchFilter, searchTerm]);
+  }, [replenishments, branchFilter, replenishSourceFilter, searchTerm]);
 
   const filteredDeadStocks = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -378,11 +381,11 @@ export const HqSupplyChainPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-wider mb-1">
             <Boxes className="w-4 h-4" />
-            <span>Auto-Replenishment &amp; Capital Balancing</span>
+            <span>Điều Phối Tồn Kho Toàn Chuỗi</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-white">Điều Phối Chuỗi Cung Ứng &amp; Kế Hoạch Nhập Hàng</h1>
+          <h1 className="text-2xl font-extrabold text-white">Điều Phối &amp; Dự Báo Nhập Hàng</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Điều chuyển hàng sẵn có trước; chỉ đề xuất mua từ NCC cho phần thiếu ròng toàn chuỗi.
+            Cân đối tồn kho theo định mức Min/Max, luân chuyển hàng tồn chậm và lập kế hoạch đặt hàng từ nhà cung cấp.
           </p>
         </div>
 
@@ -464,7 +467,7 @@ export const HqSupplyChainPage = () => {
           }`}
         >
           <TrendingUp className="w-3.5 h-3.5" />
-          <span>Kế hoạch nhập NCC ({forecastData?.summary?.skusNeedingRestock ?? '…'})</span>
+          <span>Kế hoạch nhập nhà cung cấp ({forecastData?.summary?.skusNeedingRestock ?? '…'})</span>
         </button>
       </div>
 
@@ -489,6 +492,21 @@ export const HqSupplyChainPage = () => {
               ))}
           </select>}
 
+          {activeTab === 'REPLENISH' && (
+            <select
+              value={replenishSourceFilter}
+              onChange={(e) => {
+                setReplenishSourceFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 cursor-pointer"
+            >
+              <option value="ALL">Mọi nguồn xử lý</option>
+              <option value="HQ_AVAILABLE">Đủ hàng xuất từ HQ</option>
+              <option value="NEED_PO">HQ hết hàng (Cần đặt nhà cung cấp)</option>
+            </select>
+          )}
+
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2 pointer-events-none" />
             <input
@@ -498,7 +516,7 @@ export const HqSupplyChainPage = () => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder={activeTab === 'DEMAND' ? 'Tìm theo SKU hoặc tên sản phẩm...' : 'Tìm theo SKU, tên SP, chi nhánh...'}
+              placeholder={activeTab === 'DEMAND' ? 'Tìm theo SKU hoặc tên sản phẩm...' : 'Tìm theo SKU, tên sản phẩm, chi nhánh...'}
               className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-200 w-64 focus:outline-none focus:border-blue-500"
             />
           </div>
@@ -589,7 +607,7 @@ export const HqSupplyChainPage = () => {
                 </th>
                 <th className="py-3 px-4">Chi nhánh cần bổ sung</th>
                 <th className="py-3 px-4">Sản phẩm / SKU</th>
-                <th className="py-3 px-4 text-right">Tồn CN / Min / Max</th>
+                <th className="py-3 px-4 text-right">Tồn chi nhánh / Min / Max</th>
                 <th className="py-3 px-4 text-right">Khả dụng HQ</th>
                 <th className="py-3 px-4 text-right">Đề xuất xuất</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
@@ -694,9 +712,9 @@ export const HqSupplyChainPage = () => {
             <thead>
               <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
                 <th className="py-3 px-4">Sản phẩm / SKU</th>
-                <th className="py-3 px-4">CN thừa (tồn &gt;30d)</th>
-                <th className="py-3 px-4">CN thiếu / bán chạy</th>
-                <th className="py-3 px-4 text-right">SL tồn lâu</th>
+                <th className="py-3 px-4">Chi nhánh thừa (tồn &gt;30 ngày)</th>
+                <th className="py-3 px-4">Chi nhánh thiếu / bán chạy</th>
+                <th className="py-3 px-4 text-right">Số lượng tồn lâu</th>
                 <th className="py-3 px-4 text-right">Đề xuất điều chuyển</th>
                 <th className="py-3 px-4 text-right">Thao tác</th>
               </tr>
@@ -869,7 +887,7 @@ export const HqSupplyChainPage = () => {
               ['Nguy cơ thiếu trước khi hàng về', forecastData?.summary?.criticalCount ?? 0, 'text-rose-300 border-rose-500/30'],
               ['Cần theo dõi', forecastData?.summary?.warningCount ?? 0, 'text-amber-300 border-amber-500/30'],
               ['Thiếu ròng tại chi nhánh', forecastData?.summary?.branchShortageQty ?? 0, 'text-cyan-300 border-cyan-500/30'],
-              ['SKU cần mua từ NCC', forecastData?.summary?.skusNeedingRestock ?? 0, 'text-emerald-300 border-emerald-500/30']
+              ['SKU cần mua từ nhà cung cấp', forecastData?.summary?.skusNeedingRestock ?? 0, 'text-emerald-300 border-emerald-500/30']
             ].map(([label, value, colors]) => (
               <div key={label} className={`rounded-2xl border bg-slate-900 p-4 ${colors}`}>
                 <div className="text-[10px] font-bold uppercase">{label}</div>
@@ -937,6 +955,7 @@ export const HqSupplyChainPage = () => {
 
       <DataTablePagination
         currentPage={currentPage}
+        totalPages={Math.max(1, Math.ceil(activeTotalItems / pageSize))}
         pageSize={pageSize}
         totalItems={activeTotalItems}
         onPageChange={setCurrentPage}
@@ -958,7 +977,12 @@ export const HqSupplyChainPage = () => {
 
       {/* Preview & Confirm Transfer Modal */}
       {confirmTransfer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmTransfer(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">{confirmTransfer.title}</h3>

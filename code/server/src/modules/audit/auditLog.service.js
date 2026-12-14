@@ -260,11 +260,15 @@ export class AuditLogService {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
-    const [totalToday, criticalToday, stockAdjustmentsToday, shiftDiscrepanciesToday] = await Promise.all([
+    const [totalToday, criticalToday, failedToday, stockAdjustmentsToday, shiftDiscrepanciesToday] = await Promise.all([
       AuditLog.countDocuments({ timestamp: { $gte: startOfToday } }),
       AuditLog.countDocuments({
         timestamp: { $gte: startOfToday },
         severity: AUDIT_SEVERITY.CRITICAL
+      }),
+      AuditLog.countDocuments({
+        timestamp: { $gte: startOfToday },
+        $or: [{ status: 'FAILURE' }, { action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED }]
       }),
       AuditLog.countDocuments({
         timestamp: { $gte: startOfToday },
@@ -280,6 +284,7 @@ export class AuditLogService {
     return {
       totalToday,
       criticalToday,
+      failedToday,
       stockAdjustmentsToday,
       shiftDiscrepanciesToday
     };

@@ -158,13 +158,13 @@ export const AdminBranchesUsersPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <ShieldCheck className="w-4 h-4" />
-            <span>Trụ Sở Chính • HQ Administration</span>
+            <span>Quản Trị Hệ Thống Toàn Chuỗi</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Quản Lý Mạng Lưới Chi Nhánh &amp; Phân Quyền RBAC
+            Chi Nhánh &amp; Phân Quyền
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Cấu hình Kho Trung Tâm (BR-HQ), tọa độ GeoJSON chi nhánh bán lẻ và kiểm soát vai trò SUPER_ADMIN, BRANCH_MANAGER, STAFF, CUSTOMER
+            Quản lý thông tin cửa hàng, chỉ tiêu doanh thu, vị trí giao hàng và phân quyền tài khoản nhân sự toàn chuỗi
           </p>
         </div>
 

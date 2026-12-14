@@ -127,13 +127,13 @@ export const BranchAnalyticsPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-400 mb-1">
             <BarChart3 className="w-4 h-4" />
-            <span>Báo Cáo Chiến Lược Chi Nhánh • UC-BM-07</span>
+            <span>Phân Tích &amp; Báo Cáo Vận Hành</span>
           </div>
           <h1 className="text-xl font-black text-white">
-            Phân Tích Đa Kênh, Khung Giờ Vàng &amp; Tồn Kho Chậm
+            Báo Cáo &amp; Phân Tích Chi Nhánh
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Theo dõi xu hướng POS vs Online B2C, giờ cao điểm 24h và chuyển tiếp xử lý nhập/điều chuyển kho
+            Theo dõi doanh thu tại quầy và online, khung giờ cao điểm, hàng tồn chậm và xuất các mẫu báo cáo chi nhánh
           </p>
         </div>
 
@@ -462,7 +462,7 @@ export const BranchAnalyticsPage = () => {
                   <div className="min-w-0">
                     <div className="font-bold text-slate-200 truncate">{c.categoryName}</div>
                     <div className="text-[10px] text-slate-400">
-                      {c.unitsSold} SP • Biên LN <span className="text-teal-300 font-bold">{c.marginPercent}%</span>
+                      {c.unitsSold} sản phẩm • Biên lợi nhuận <span className="text-teal-300 font-bold">{c.marginPercent}%</span>
                     </div>
                   </div>
                   <div className="text-right font-mono shrink-0">
@@ -494,7 +494,7 @@ export const BranchAnalyticsPage = () => {
                     velocitySort === 'UNITS' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Theo SL
+                  Theo số lượng
                 </button>
                 <button
                   type="button"
@@ -518,16 +518,16 @@ export const BranchAnalyticsPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold uppercase text-slate-400">
-                  <th className="py-2.5 px-4">Sản phẩm / SKU</th>
-                  <th className="py-2.5 px-3 text-center">Đã bán / Lãi gộp</th>
-                  <th className="py-2.5 px-3 text-center">Khả dụng</th>
-                  <th className="py-2.5 px-4 text-right">Cảnh báo &amp; Xử lý</th>
+                <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <th className="py-3 px-4">Sản phẩm / SKU</th>
+                  <th className="py-3 px-3 text-center">Đã bán / Lãi gộp</th>
+                  <th className="py-3 px-3 text-center">Khả dụng</th>
+                  <th className="py-3 px-4 text-right">Cảnh báo &amp; Xử lý</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {salesVelocity.map((v) => (
-                  <tr key={v.productSkuId || v.sku} className="hover:bg-slate-800/30">
+                  <tr key={v.productSkuId || v.sku} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-2.5 px-4">
                       <div className="font-bold text-slate-100">{v.productName}</div>
                       <div className="text-[11px] font-mono text-slate-500">
@@ -603,15 +603,15 @@ export const BranchAnalyticsPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold uppercase text-slate-400">
-                  <th className="py-2.5 px-4">Sản phẩm / SKU</th>
-                  <th className="py-2.5 px-3 text-center">SL tồn lâu</th>
-                  <th className="py-2.5 px-4 text-right">Tuổi tồn &amp; Xử lý</th>
+                <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <th className="py-3 px-4">Sản phẩm / SKU</th>
+                  <th className="py-3 px-3 text-center">Số lượng tồn lâu</th>
+                  <th className="py-3 px-4 text-right">Tuổi tồn &amp; Xử lý</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {agingStock.map((a) => (
-                  <tr key={a.productSkuId || a.sku} className="hover:bg-slate-800/30">
+                  <tr key={a.productSkuId || a.sku} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-2.5 px-4">
                       <div className="font-bold text-slate-100">{a.productName}</div>
                       <div className="text-[11px] font-mono text-slate-500">

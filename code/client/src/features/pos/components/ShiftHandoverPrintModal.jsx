@@ -17,7 +17,12 @@ export const ShiftHandoverPrintModal = ({ isOpen, onClose, shift, branchName = '
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm print:bg-white print:p-0 print:static">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm print:bg-white print:p-0 print:static"
+    >
       <style>{`
         @media print {
           body * { visibility: hidden !important; }

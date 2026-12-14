@@ -997,7 +997,7 @@ export const CheckoutPage = () => {
                           {item.productName}
                         </h4>
                         <p className="text-[11px] text-slate-400 font-mono mt-0.5">
-                          SL: {item.quantity} × {formatPrice(item.price)}
+                          Số lượng: {item.quantity} × {formatPrice(item.price)}
                         </p>
                       </div>
                     </div>

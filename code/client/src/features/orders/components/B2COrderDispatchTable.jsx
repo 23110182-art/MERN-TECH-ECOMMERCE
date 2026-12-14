@@ -65,16 +65,12 @@ export const B2COrderDispatchTable = ({
   const readyCount =
     summary?.readyCount ??
     orders.filter((o) => ['READY_FOR_SHIPPING', 'READY_FOR_PICKUP', 'SHIPPING'].includes(o.status)).length;
-  const needSerialCount =
-    summary?.needSerialCount ??
-    orders.filter(
-      (o) => ['PENDING', 'PROCESSING', 'PACKING'].includes(o.status) && (!o.serials || o.serials.length === 0)
-    ).length;
-  const clickCollectReadyCount =
-    summary?.clickCollectReadyCount ??
-    orders.filter(
-      (o) => o.fulfillmentMethod === 'CLICK_COLLECT' && !['COMPLETED', 'CANCELLED', 'RETURNED'].includes(o.status)
-    ).length;
+  const urgentSlaCount = orders.filter(
+    (o) =>
+      o.slaRemaining === 'Quá hạn SLA' ||
+      o.slaRemaining?.startsWith('00:1') ||
+      o.slaRemaining?.startsWith('00:0')
+  ).length;
 
   const isServerDriven = Boolean(onTabChange || onPageChange);
   const filteredOrders = isServerDriven
@@ -101,9 +97,9 @@ export const B2COrderDispatchTable = ({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-4 rounded-2xl bg-slate-900 border border-amber-500/30 flex items-center justify-between shadow-lg">
           <div>
-            <p className="text-[11px] font-semibold text-slate-400">Đơn Chờ Xử Lý &amp; Điều Phối</p>
+            <p className="text-[11px] font-semibold text-slate-400">Đơn Chờ Phân Bổ</p>
             <p className="text-2xl font-black font-mono text-amber-400 mt-1">{pendingCount}</p>
-            <p className="text-[10px] text-slate-500">Cần phân bổ chi nhánh xuất kho</p>
+            <p className="text-[10px] text-slate-500">Đơn giao tận nơi chờ gán chi nhánh</p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center">
             <Clock className="w-5 h-5" />
@@ -112,22 +108,30 @@ export const B2COrderDispatchTable = ({
 
         <div className="p-4 rounded-2xl bg-slate-900 border border-blue-500/30 flex items-center justify-between shadow-lg">
           <div>
-            <p className="text-[11px] font-semibold text-slate-400">Đang Đóng Gói Tại Chi Nhánh</p>
+            <p className="text-[11px] font-semibold text-slate-400">Đang Xử Lý Tại Chi Nhánh</p>
             <p className="text-2xl font-black font-mono text-blue-400 mt-1">{packingCount}</p>
-            <p className="text-[10px] text-blue-400">{needSerialCount} đơn cần quét gán mã Serial</p>
+            <p className="text-[10px] text-blue-400">Chi nhánh đã nhận và đang soạn xuất</p>
           </div>
           <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
             <Package className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-slate-900 border border-emerald-500/30 flex items-center justify-between shadow-lg">
+        <div className={`p-4 rounded-2xl bg-slate-900 border flex items-center justify-between shadow-lg ${
+          urgentSlaCount > 0 ? 'border-rose-500/40' : 'border-emerald-500/30'
+        }`}>
           <div>
-            <p className="text-[11px] font-semibold text-slate-400">Sẵn Sàng Giao Hàng</p>
-            <p className="text-2xl font-black font-mono text-emerald-400 mt-1">{readyCount}</p>
-            <p className="text-[10px] text-emerald-400">{clickCollectReadyCount} đơn Click &amp; Collect nhận tại shop</p>
+            <p className="text-[11px] font-semibold text-slate-400">Đơn Sắp Trễ / Quá Hạn SLA</p>
+            <p className={`text-2xl font-black font-mono mt-1 ${urgentSlaCount > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {urgentSlaCount}
+            </p>
+            <p className={`text-[10px] ${urgentSlaCount > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {urgentSlaCount > 0 ? 'Cần ưu tiên điều phối giao ngay' : 'Tất cả đơn đang đúng tiến độ SLA'}
+            </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+            urgentSlaCount > 0 ? 'bg-rose-500/10 text-rose-400' : 'bg-emerald-500/10 text-emerald-400'
+          }`}>
             <Truck className="w-5 h-5" />
           </div>
         </div>
@@ -245,7 +249,7 @@ export const B2COrderDispatchTable = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead>
-              <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Mã đơn</th>
                 <th className="py-3 px-4">Khách hàng</th>
                 <th className="py-3 px-4">SLA Giao</th>
@@ -284,7 +288,7 @@ export const B2COrderDispatchTable = ({
                     <tr
                       key={order.orderCode}
                       onClick={() => onSelectOrder?.(order)}
-                      className="hover:bg-slate-850/60 transition-colors cursor-pointer"
+                      className="hover:bg-slate-800/40 transition-colors cursor-pointer"
                     >
                       <td className="py-3 px-4 font-mono font-bold text-cyan-400">
                         {order.orderCode}

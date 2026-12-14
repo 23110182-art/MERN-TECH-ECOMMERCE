@@ -186,7 +186,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg mt-1">
           <AlertTriangle className="w-3 h-3" />
-          Hết hàng tại chi nhánh (Hệ thống còn {liveInfo.totalNetworkStock} sp)
+          Hết hàng tại chi nhánh (Hệ thống còn {liveInfo.totalNetworkStock} sản phẩm)
         </span>
       );
     }
@@ -195,7 +195,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg mt-1">
           <AlertTriangle className="w-3 h-3" />
-          Vượt tồn kho chi nhánh (Chỉ còn {liveInfo.availableStock} sp)
+          Vượt tồn kho chi nhánh (Chỉ còn {liveInfo.availableStock} sản phẩm)
         </span>
       );
     }
@@ -204,7 +204,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg mt-1">
           <CheckCircle2 className="w-3 h-3" />
-          Sắp hết • Còn {liveInfo.availableStock} sp tại chi nhánh
+          Sắp hết • Còn {liveInfo.availableStock} sản phẩm tại chi nhánh
         </span>
       );
     }
@@ -212,7 +212,7 @@ export const CartPage = () => {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg mt-1">
         <CheckCircle2 className="w-3 h-3" />
-        Sẵn sàng • Còn {liveInfo.availableStock} sp tại chi nhánh
+        Sẵn sàng • Còn {liveInfo.availableStock} sản phẩm tại chi nhánh
       </span>
     );
   };

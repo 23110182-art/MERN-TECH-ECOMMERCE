@@ -236,10 +236,10 @@ export const BranchInventoryPage = () => {
             )}
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Trung Tâm Kho Chi Nhánh
+            Tồn Kho Chi Nhánh
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Quản lý toàn diện tồn kho, định vị quầy kệ, điều chuyển liên chi nhánh, đề xuất cấp hàng, kiểm kê và RMA
+            Theo dõi tồn kho tại cửa hàng, vị trí quầy kệ, điều chuyển hàng, xin cấp hàng từ kho tổng, kiểm kê và trả hàng lỗi
           </p>
         </div>
 
@@ -356,7 +356,12 @@ export const BranchInventoryPage = () => {
 
       {/* Shelf Location Modal */}
       {activeShelfItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setActiveShelfItem(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden text-slate-100">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
               <div className="flex items-center gap-2">

@@ -885,7 +885,7 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
                   </p>
                   {(s.summary?.quantitySkuCount || 0) > 0 && (
                     <p className="text-[10px] text-slate-400">
-                      Hàng SL: {s.summary.quantitySkuCount} SKU (Lệch {s.summary.quantityDiscrepancyCount || 0})
+                      Hàng số lượng: {s.summary.quantitySkuCount} SKU (Lệch {s.summary.quantityDiscrepancyCount || 0})
                     </p>
                   )}
                 </button>
@@ -926,7 +926,7 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
                     </span>
                     {(selectedStocktake.quantityItems?.length || 0) > 0 && (
                       <span className="px-2.5 py-1 rounded-lg bg-indigo-950/40 border border-indigo-500/30 text-indigo-300">
-                        Hàng SL: <strong>{selectedStocktake.quantityItems.length} SKU</strong> (Lệch{' '}
+                        Hàng số lượng: <strong>{selectedStocktake.quantityItems.length} SKU</strong> (Lệch{' '}
                         {selectedStocktake.summary?.quantityDiscrepancyCount || 0})
                       </span>
                     )}
@@ -1027,7 +1027,7 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
                           type="text"
                           value={stocktakeSearch}
                           onChange={(e) => setStocktakeSearch(e.target.value)}
-                          placeholder="Tìm Serial, SKU, Tên SP..."
+                          placeholder="Tìm Serial, SKU, tên sản phẩm..."
                           className="w-full pl-8 pr-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-cyan-500"
                         />
                       </div>
@@ -1509,7 +1509,7 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
                         <div className="min-w-0">
                           <p className="text-white font-semibold truncate">{it.productName}</p>
                           <p className="font-mono text-cyan-300 text-[10px]">
-                            {it.sku} • SL: {it.quantity}
+                            {it.sku} • Số lượng: {it.quantity}
                           </p>
                         </div>
                         <button
@@ -1980,7 +1980,12 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
 
       {/* Modal: Duyệt & Xuất chuyển kho tự động (1 chạm) */}
       {approveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setApproveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl text-xs space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2128,7 +2133,12 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
 
       {/* Modal: Từ chối yêu cầu xin cấp hàng */}
       {rejectTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRejectTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2178,7 +2188,12 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
 
       {/* Modal: Xác nhận Hoàn tất xử lý lô RMA */}
       {completeRmaTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCompleteRmaTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2240,7 +2255,12 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
 
       {/* Modal: Báo hỏng máy tại kho (IN_STOCK -> DEFECTIVE) */}
       {isMarkDefectiveOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsMarkDefectiveOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-xl w-full p-6 shadow-2xl text-xs space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2280,7 +2300,7 @@ export const BranchStocktakePage = ({ embedded = false, forcedTab = null }) => {
                     type="text"
                     value={defectSearch}
                     onChange={(e) => setDefectSearch(e.target.value)}
-                    placeholder="Lọc Serial / Tên SP..."
+                    placeholder="Lọc Serial / tên sản phẩm..."
                     className="w-44 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[11px] text-white"
                   />
                 </div>

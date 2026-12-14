@@ -373,10 +373,10 @@ export const AdminProductsPage = () => {
         <div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight flex items-center gap-2">
             <Package className="w-5 h-5 text-blue-400" />
-            <span>Quản Trị Danh Mục &amp; Sản Phẩm Hệ Thống</span>
+            <span>Danh Mục Sản Phẩm</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Quản lý tập trung SKU biến thể, giá vốn/giá bán, thư viện ảnh và cây phân cấp ngành hàng.
+            Quản lý sản phẩm, phiên bản cấu hình, giá vốn/giá bán, hình ảnh và phân loại ngành hàng toàn chuỗi.
           </p>
         </div>
 
@@ -450,7 +450,12 @@ export const AdminProductsPage = () => {
 
       {/* Slide-over Product Editor Drawer */}
       {isDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsDrawerOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs"
+        >
           <div className="w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
             <div className="p-4 sm:px-6 border-b border-slate-800 flex items-center justify-between gap-4 bg-slate-950/80">
@@ -713,7 +718,12 @@ export const AdminProductsPage = () => {
 
       {/* Confirm Hide Product Modal */}
       {confirmHideOpen && selectedProduct && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmHideOpen(false);
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">

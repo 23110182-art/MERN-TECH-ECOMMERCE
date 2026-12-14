@@ -13,7 +13,6 @@ import {
   Barcode,
   Trash2,
   Printer,
-  Eye,
   Ban,
   Upload,
   AlertCircle,
@@ -135,9 +134,13 @@ export const HqProcurementPage = () => {
   const [confirmCancelPo, setConfirmCancelPo] = useState(null);
   const [loadingLowStock, setLoadingLowStock] = useState(false);
 
-  // PO Filters
+  // Vendor & PO Filters
+  const [vendorSearch, setVendorSearch] = useState('');
+  const [vendorDebtOnly, setVendorDebtOnly] = useState(false);
+  const [poSearch, setPoSearch] = useState('');
   const [poStatusFilter, setPoStatusFilter] = useState('ALL');
   const [poVendorFilter, setPoVendorFilter] = useState('ALL');
+  const [poPaymentFilter, setPoPaymentFilter] = useState('ALL');
   const [poCategoryFilter, setPoCategoryFilter] = useState('ALL');
 
   // Vendor Modal
@@ -349,13 +352,39 @@ export const HqProcurementPage = () => {
     });
   }, [products, productSearch, poCategoryFilter, categories]);
 
+  const filteredVendors = useMemo(() => {
+    const q = vendorSearch.trim().toLowerCase();
+    return vendors.filter((v) => {
+      if (vendorDebtOnly && Number(v.currentDebt || 0) <= 0) return false;
+      if (!q) return true;
+      return (
+        v.vendorCode?.toLowerCase().includes(q) ||
+        v.name?.toLowerCase().includes(q) ||
+        v.phone?.toLowerCase().includes(q) ||
+        v.contactName?.toLowerCase().includes(q)
+      );
+    });
+  }, [vendors, vendorSearch, vendorDebtOnly]);
+
   const filteredPurchaseOrders = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
     return purchaseOrders.filter((po) => {
       if (poStatusFilter !== 'ALL' && po.status !== poStatusFilter) return false;
       if (poVendorFilter !== 'ALL' && String(po.vendorId?._id || po.vendorId) !== poVendorFilter) return false;
+      if (poPaymentFilter === 'UNPAID_OR_PARTIAL' && po.paymentStatus === 'PAID') return false;
+      if (poPaymentFilter === 'DUE_OR_OVERDUE' && !getPoDueBadge(po)) return false;
+      if (q) {
+        const matchHeader =
+          po.poCode?.toLowerCase().includes(q) ||
+          po.vendorId?.name?.toLowerCase().includes(q);
+        const matchItems = (po.items || []).some(
+          (it) => it.sku?.toLowerCase().includes(q) || it.productName?.toLowerCase().includes(q)
+        );
+        if (!matchHeader && !matchItems) return false;
+      }
       return true;
     });
-  }, [purchaseOrders, poStatusFilter, poVendorFilter]);
+  }, [purchaseOrders, poStatusFilter, poVendorFilter, poPaymentFilter, poSearch]);
 
   const poEstimatedTotal = useMemo(
     () =>
@@ -660,6 +689,7 @@ export const HqProcurementPage = () => {
   };
 
   const pendingPoCount = purchaseOrders.filter((p) => ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(p.status)).length;
+  const dueOrOverduePoCount = purchaseOrders.filter((p) => Boolean(getPoDueBadge(p))).length;
   const totalPurchasedValue = vendors.reduce((s, v) => s + Number(v.totalPurchased || 0), 0);
 
   return (
@@ -686,11 +716,11 @@ export const HqProcurementPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-wider mb-1">
             <Truck className="w-4 h-4" />
-            <span>Master Supply Chain • Đầu Vào Kho Tổng</span>
+            <span>Nhập Hàng &amp; Công Nợ Kho Tổng</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-white">Nhà Cung Cấp &amp; Nhập Hàng Kho Tổng (PO)</h1>
+          <h1 className="text-2xl font-extrabold text-white">Kho Tổng &amp; Nhà Cung Cấp</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Quản lý hợp đồng NCC, tạo phiếu nhập mua, quét Serial vào Kho HQ, tự động tính Giá vốn bình quân &amp; đối trừ Công nợ FIFO.
+            Quản lý nhà cung cấp, lập phiếu nhập hàng vào kho tổng, quét mã Serial nhập kho và theo dõi công nợ thanh toán.
           </p>
         </div>
 
@@ -709,7 +739,7 @@ export const HqProcurementPage = () => {
             className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Thêm NCC</span>
+            <span>Thêm nhà cung cấp</span>
           </button>
           <button
             type="button"
@@ -724,12 +754,14 @@ export const HqProcurementPage = () => {
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase">Nhà cung cấp đang hợp tác</div>
-          <div className="text-2xl font-black text-white mt-1">{vendors.length}</div>
+        <div className={`bg-slate-900 border rounded-2xl p-4 ${dueOrOverduePoCount > 0 ? 'border-amber-500/40' : 'border-slate-800'}`}>
+          <div className="text-[11px] font-semibold text-amber-300 uppercase">PO quá hạn / sắp đến hạn thanh toán</div>
+          <div className={`text-2xl font-black mt-1 ${dueOrOverduePoCount > 0 ? 'text-amber-400' : 'text-white'}`}>
+            {dueOrOverduePoCount}
+          </div>
         </div>
         <div className="bg-slate-900 border border-rose-500/30 rounded-2xl p-4">
-          <div className="text-[11px] font-semibold text-rose-300 uppercase">Tổng công nợ phải trả NCC</div>
+          <div className="text-[11px] font-semibold text-rose-300 uppercase">Tổng công nợ phải trả nhà cung cấp</div>
           <div className="text-2xl font-black text-rose-400 mt-1">{formatVnd(totalDebt)}</div>
         </div>
         <div className="bg-slate-900 border border-blue-500/30 rounded-2xl p-4">
@@ -767,12 +799,46 @@ export const HqProcurementPage = () => {
           </button>
         </div>
 
+        {activeTab === 'VENDORS' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2 pointer-events-none" />
+              <input
+                type="text"
+                value={vendorSearch}
+                onChange={(e) => setVendorSearch(e.target.value)}
+                placeholder="Tìm mã nhà cung cấp, tên, số điện thoại..."
+                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={vendorDebtOnly}
+                onChange={(e) => setVendorDebtOnly(e.target.checked)}
+                className="rounded accent-rose-500 cursor-pointer"
+              />
+              <span>Chỉ hiện nhà cung cấp còn nợ</span>
+            </label>
+          </div>
+        )}
+
         {activeTab === 'PO' && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2 pointer-events-none" />
+              <input
+                type="text"
+                value={poSearch}
+                onChange={(e) => setPoSearch(e.target.value)}
+                placeholder="Tìm mã PO, nhà cung cấp, SKU..."
+                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 placeholder-slate-500 w-48 focus:outline-none focus:border-blue-500"
+              />
+            </div>
             <select
               value={poVendorFilter}
               onChange={(e) => setPoVendorFilter(e.target.value)}
-              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200"
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
             >
               <option value="ALL">Tất cả Nhà cung cấp</option>
               {vendors.map((v) => (
@@ -784,13 +850,22 @@ export const HqProcurementPage = () => {
             <select
               value={poStatusFilter}
               onChange={(e) => setPoStatusFilter(e.target.value)}
-              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200"
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
             >
               <option value="ALL">Mọi trạng thái PO</option>
-              <option value="ORDERED">ORDERED (Chờ nhận)</option>
-              <option value="PARTIALLY_RECEIVED">PARTIALLY_RECEIVED (Nhận một phần)</option>
-              <option value="RECEIVED">RECEIVED (Đã nhập kho)</option>
-              <option value="CANCELLED">CANCELLED (Đã hủy)</option>
+              <option value="ORDERED">Chờ nhận hàng</option>
+              <option value="PARTIALLY_RECEIVED">Nhận một phần</option>
+              <option value="RECEIVED">Đã nhập kho</option>
+              <option value="CANCELLED">Đã hủy</option>
+            </select>
+            <select
+              value={poPaymentFilter}
+              onChange={(e) => setPoPaymentFilter(e.target.value)}
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
+            >
+              <option value="ALL">Mọi thanh toán</option>
+              <option value="UNPAID_OR_PARTIAL">Chưa thanh toán đủ</option>
+              <option value="DUE_OR_OVERDUE">Quá hạn / Sắp đến hạn thanh toán</option>
             </select>
           </div>
         )}
@@ -801,10 +876,10 @@ export const HqProcurementPage = () => {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead>
-              <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
-                <th className="py-3 px-4">Mã &amp; Tên NCC</th>
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                <th className="py-3 px-4">Mã &amp; Tên nhà cung cấp</th>
                 <th className="py-3 px-4">Liên hệ</th>
-                <th className="py-3 px-4 text-right">Hạn TT</th>
+                <th className="py-3 px-4 text-right">Hạn thanh toán</th>
                 <th className="py-3 px-4 text-right">Đã nhập</th>
                 <th className="py-3 px-4 text-right">Đã trả</th>
                 <th className="py-3 px-4 text-right">Còn nợ</th>
@@ -812,14 +887,16 @@ export const HqProcurementPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {vendors.length === 0 ? (
+              {filteredVendors.length === 0 ? (
                 <tr>
                   <td colSpan="7" className="py-8 text-center text-slate-500">
-                    Chưa có Nhà cung cấp nào. Bấm &quot;Thêm NCC&quot; để khởi tạo.
+                    {vendors.length === 0
+                      ? 'Chưa có Nhà cung cấp nào. Bấm "Thêm nhà cung cấp" để khởi tạo.'
+                      : 'Không có Nhà cung cấp nào khớp với bộ lọc.'}
                   </td>
                 </tr>
               ) : (
-                vendors.map((v) => (
+                filteredVendors.map((v) => (
                   <tr key={v._id} className="hover:bg-slate-800/30">
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2">
@@ -888,7 +965,7 @@ export const HqProcurementPage = () => {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead>
-              <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Mã PO</th>
                 <th className="py-3 px-4">Nhà cung cấp / Kho</th>
                 <th className="py-3 px-4">Danh sách hàng</th>
@@ -907,7 +984,11 @@ export const HqProcurementPage = () => {
                 </tr>
               ) : (
                 filteredPurchaseOrders.map((po) => (
-                  <tr key={po._id} className="hover:bg-slate-800/30">
+                  <tr
+                    key={po._id}
+                    onClick={() => setDetailPo(po)}
+                    className="hover:bg-slate-800/40 transition-colors cursor-pointer"
+                  >
                     <td className="py-3 px-4 font-mono font-bold text-cyan-400">
                       <div>{po.poCode}</div>
                       <div className="text-[10px] text-slate-400 font-sans">
@@ -952,7 +1033,7 @@ export const HqProcurementPage = () => {
                         ) : null;
                       })()}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
                         {['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(po.status) && (
                           <>
@@ -977,14 +1058,6 @@ export const HqProcurementPage = () => {
                         )}
                         <button
                           type="button"
-                          onClick={() => setDetailPo(po)}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer"
-                          title="Chi tiết & Lịch sử thanh toán"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => setPrintingPo(po)}
                           className="p-1.5 bg-slate-800 hover:bg-slate-700 text-cyan-300 rounded-lg cursor-pointer"
                           title="In Phiếu Nhập Kho"
@@ -1003,7 +1076,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Add/Edit Vendor */}
       {showVendorModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowVendorModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">
@@ -1024,7 +1102,7 @@ export const HqProcurementPage = () => {
             <form onSubmit={handleSaveVendor} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-slate-300 block mb-1">Mã NCC *</label>
+                  <label className="text-slate-300 block mb-1">Mã nhà cung cấp *</label>
                   <input
                     required
                     minLength={2}
@@ -1035,7 +1113,7 @@ export const HqProcurementPage = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1">SĐT liên hệ * (tối thiểu 8 số)</label>
+                  <label className="text-slate-300 block mb-1">Số điện thoại liên hệ * (tối thiểu 8 số)</label>
                   <input
                     required
                     minLength={8}
@@ -1146,7 +1224,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Create PO */}
       {showPoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowPoModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">Tạo Phiếu Nhập Mua Kho Tổng (PO)</h3>
@@ -1287,7 +1370,7 @@ export const HqProcurementPage = () => {
                           }}
                           className="w-full px-2 py-1.5 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg"
                         >
-                          <option value="" className="bg-slate-900 text-slate-300">-- Chọn SP --</option>
+                          <option value="" className="bg-slate-900 text-slate-300">-- Chọn sản phẩm --</option>
                           {dropdownProds.map((p) => (
                             <option key={p._id} value={p._id} className="bg-slate-900 text-slate-100">
                               {p.brand ? `[${p.brand}] ` : ''}{p.name}
@@ -1322,7 +1405,7 @@ export const HqProcurementPage = () => {
                         </select>
                       </div>
                       <div className="col-span-2">
-                        <label className="text-[10px] text-slate-400 block mb-1">SL</label>
+                        <label className="text-[10px] text-slate-400 block mb-1">Số lượng</label>
                         <input
                           type="number"
                           min="1"
@@ -1403,7 +1486,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Receive PO & Scan Serials */}
       {receivingPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setReceivingPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
@@ -1541,7 +1629,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Detail & Payment History */}
       {detailPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDetailPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
@@ -1631,7 +1724,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Vendor Payment */}
       {payingVendor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPayingVendor(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">Thanh toán công nợ: {payingVendor.name}</h3>
@@ -1727,7 +1825,12 @@ export const HqProcurementPage = () => {
       )}
       {/* Modal Confirm Cancel PO */}
       {confirmCancelPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmCancelPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
@@ -1736,7 +1839,7 @@ export const HqProcurementPage = () => {
               <div className="space-y-1">
                 <h3 className="font-bold text-sm text-white">Xác nhận hủy phiếu nhập?</h3>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Bạn có chắc chắn muốn hủy phiếu nhập <strong className="text-cyan-300 font-mono">{confirmCancelPo.poCode}</strong> của NCC <strong className="text-slate-200">{confirmCancelPo.vendorId?.name || '--'}</strong> không? Thao tác này không thể hoàn tác.
+                  Bạn có chắc chắn muốn hủy phiếu nhập <strong className="text-cyan-300 font-mono">{confirmCancelPo.poCode}</strong> của nhà cung cấp <strong className="text-slate-200">{confirmCancelPo.vendorId?.name || '--'}</strong> không? Thao tác này không thể hoàn tác.
                 </p>
               </div>
             </div>

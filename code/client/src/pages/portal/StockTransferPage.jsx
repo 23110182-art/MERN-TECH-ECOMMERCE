@@ -736,10 +736,10 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2.5">
               <ArrowLeftRight className="w-6 h-6 text-blue-500" />
-              <span>Điều chuyển Tồn kho Liên Chi nhánh</span>
+              <span>Điều Chuyển Tồn Kho Liên Chi Nhánh</span>
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Quản trị luân chuyển nhiều mặt hàng giữa các chi nhánh, theo dõi TRANSIT và kiểm đếm nhập kho
+              Quản lý luân chuyển hàng hóa giữa các chi nhánh, theo dõi trạng thái vận chuyển và xác nhận nhập kho
             </p>
           </div>
         ) : (
@@ -803,7 +803,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-amber-400">Đang trên đường (TRANSIT)</span>
+            <span className="text-xs font-bold uppercase text-amber-400">Đang vận chuyển</span>
             <Truck className="w-4 h-4 text-amber-400" />
           </div>
           <p className="text-2xl font-black text-amber-300 mt-2">{inTransitCount}</p>
@@ -811,7 +811,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
         <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-emerald-400">Đã nhập kho (COMPLETED)</span>
+            <span className="text-xs font-bold uppercase text-emerald-400">Đã nhập kho</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
           </div>
           <p className="text-2xl font-black text-emerald-300 mt-2">{completedCount}</p>
@@ -878,7 +878,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
                 setCurrentPage(1);
                 setExpandedTransferId(null);
               }}
-              placeholder="Tìm mã phiếu, SKU, tên SP..."
+              placeholder="Tìm mã phiếu, SKU, tên sản phẩm..."
               className="bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-blue-500 w-52"
             />
           </div>
@@ -925,7 +925,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
       </div>
 
       {/* Transfers List Table */}
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+      <div className="bg-slate-900/70 border border-slate-800 rounded-2xl overflow-hidden">
         {loading ? (
           <div className="p-12 text-center text-slate-400 text-xs flex flex-col items-center gap-2">
             <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
@@ -939,16 +939,16 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
-                <thead className="bg-slate-950 text-slate-400 uppercase text-[11px] font-bold border-b border-slate-800">
+                <thead className="bg-slate-950/90 text-slate-400 uppercase tracking-wider text-[11px] font-bold border-b border-slate-800">
                   <tr>
-                    <th className="py-3.5 px-4">Mã phiếu</th>
-                    <th className="py-3.5 px-4">Chi nhánh xuất</th>
-                    <th className="py-3.5 px-4">Chi nhánh nhận</th>
-                    <th className="py-3.5 px-4">Sản phẩm &amp; SKU</th>
-                    <th className="py-3.5 px-4 text-center">Số lượng</th>
-                    <th className="py-3.5 px-4">Trạng thái</th>
-                    <th className="py-3.5 px-4">Ngày tạo</th>
-                    <th className="py-3.5 px-4 text-right">Thao tác</th>
+                    <th className="py-3 px-4">Mã phiếu</th>
+                    <th className="py-3 px-4">Chi nhánh xuất</th>
+                    <th className="py-3 px-4">Chi nhánh nhận</th>
+                    <th className="py-3 px-4">Sản phẩm &amp; SKU</th>
+                    <th className="py-3 px-4 text-center">Số lượng</th>
+                    <th className="py-3 px-4">Trạng thái</th>
+                    <th className="py-3 px-4">Ngày tạo</th>
+                    <th className="py-3 px-4 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -1107,7 +1107,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
                               </div>
                             ) : (isChainWideView || activeTab === 'inbound') && item.status === 'IN_TRANSIT' ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-[11px] text-amber-300 font-semibold">
-                                Chờ CN đích nhận hàng
+                                Chờ chi nhánh đích nhận hàng
                               </span>
                             ) : canResolveDiscrepancy ? (
                               <button
@@ -1117,7 +1117,7 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
                                   setResolutionNote('');
                                   setResolveError('');
                                 }}
-                                className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 font-semibold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
                               >
                                 <ShieldCheck className="w-3 h-3" />
                                 Xử lý sai lệch
@@ -1201,9 +1201,9 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
                                     <thead className="bg-slate-900 text-slate-400 border-b border-slate-800">
                                       <tr>
                                         <th className="py-2 px-3">Sản phẩm &amp; SKU</th>
-                                        <th className="py-2 px-3 text-center">SL Xuất</th>
+                                        <th className="py-2 px-3 text-center">Số lượng xuất</th>
                                         {item.status === 'COMPLETED' && (
-                                          <th className="py-2 px-3 text-center">SL Thực nhận</th>
+                                          <th className="py-2 px-3 text-center">Số lượng thực nhận</th>
                                         )}
                                         <th className="py-2 px-3">Chi tiết Serial / Kiểm đếm</th>
                                       </tr>
@@ -1395,7 +1395,12 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
       {/* Modal 1: Create Transfer (Multi-SKU + N-level Category -> Product -> SKU) */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsCreateModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl text-xs space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -1734,7 +1739,12 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
       {/* Modal 2: Inbound Receiving Verification Modal (Discrepancy Reporting belongs ONLY here!) */}
       {selectedTransferForReceive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedTransferForReceive(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-3xl w-full p-6 shadow-2xl text-xs space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2063,7 +2073,12 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
       {/* Modal 3: Cancel Transfer (Outbound IN_TRANSIT) */}
       {cancelTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCancelTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2125,7 +2140,12 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
 
       {/* Modal 4: Resolve Discrepancy (Khép kín quy trình sai lệch) */}
       {resolveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setResolveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h2 className="text-sm font-black text-white flex items-center gap-2">
@@ -2189,7 +2209,12 @@ export const StockTransferPage = ({ embedded = false, externalBranchId = null })
       )}
       {/* Modal 5: Dispatch PENDING_PICK (Quét mã Serial thực tế xuất kho) */}
       {dispatchTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDispatchTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="w-full max-w-2xl rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { Fragment, useState, useEffect, useCallback } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -10,7 +10,9 @@ import {
   AlertCircle,
   TrendingUp,
   CreditCard,
-  Eye,
+  Search,
+  ChevronDown,
+  ChevronUp,
   X,
   Download,
   Ban,
@@ -60,12 +62,13 @@ export const InterBranchSettlementPage = () => {
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [totalItems, setTotalItems] = useState(0);
 
-  // Detail & Settlement Modal
-  const [detailItem, setDetailItem] = useState(null);
+  // Expanded row & Settlement Modal
+  const [expandedId, setExpandedId] = useState(null);
   const [selectedForPayout, setSelectedForPayout] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBatchModal, setShowBatchModal] = useState(false);
@@ -103,17 +106,19 @@ export const InterBranchSettlementPage = () => {
       const settlementId = searchParams.get('settlementId');
       if (settlementId) params.settlementId = settlementId;
       if (selectedBranchId !== 'ALL') params.branchId = selectedBranchId;
-      if (statusFilter !== 'ALL') params.status = statusFilter;
+      if (statusFilter === 'FLAGGED') params.flaggedOnly = 'true';
+      else if (statusFilter !== 'ALL') params.status = statusFilter;
       if (typeFilter !== 'ALL') params.type = typeFilter;
       if (startDate) params.startDate = startDate;
       if (endDate) params.endDate = endDate;
+      if (searchTerm.trim()) params.search = searchTerm.trim();
 
       const data = await settlementService.getSettlements(params);
       const nextSettlements = data?.settlements || [];
       setSettlements(nextSettlements);
       const targetId = searchParams.get('settlementId');
       const targetSettlement = targetId && nextSettlements.find((item) => String(item._id) === targetId);
-      if (targetSettlement) setDetailItem(targetSettlement);
+      if (targetSettlement) setExpandedId(targetSettlement._id);
       setSummary(data?.summary || {});
       setTotalItems(data?.pagination?.total || 0);
     } catch (err) {
@@ -121,7 +126,7 @@ export const InterBranchSettlementPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, pageSize, selectedBranchId, statusFilter, typeFilter, startDate, endDate, searchParams]);
+  }, [currentPage, pageSize, selectedBranchId, statusFilter, typeFilter, startDate, endDate, searchTerm, searchParams]);
 
   useEffect(() => {
     loadSettlements();
@@ -130,7 +135,7 @@ export const InterBranchSettlementPage = () => {
   // Reset page on filter change
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedBranchId, statusFilter, typeFilter, startDate, endDate]);
+  }, [selectedBranchId, statusFilter, typeFilter, startDate, endDate, searchTerm]);
 
   const handleExportCsv = async () => {
     setExportingCsv(true);
@@ -270,7 +275,6 @@ export const InterBranchSettlementPage = () => {
       await settlementService.reportDiscrepancy(discrepancyTarget._id, { note: discrepancyNote.trim() });
       setDiscrepancyTarget(null);
       setDiscrepancyNote('');
-      setDetailItem(null);
       loadSettlements();
     } catch (err) {
       setModalError(err?.response?.data?.error?.message || err?.message || 'Không thể gửi phản ánh sai lệch');
@@ -288,7 +292,6 @@ export const InterBranchSettlementPage = () => {
       await settlementService.resolveDiscrepancy(resolveTarget._id, { resolutionNote: resolveNote.trim() });
       setResolveTarget(null);
       setResolveNote('');
-      setDetailItem(null);
       loadSettlements();
     } catch (err) {
       setModalError(err?.response?.data?.error?.message || err?.message || 'Không thể đóng phản ánh sai lệch');
@@ -304,10 +307,10 @@ export const InterBranchSettlementPage = () => {
         <div>
           <h1 className="text-xl font-black text-white flex items-center gap-2.5">
             <ArrowLeftRight className="w-5 h-5 text-blue-400" />
-            Đối Soát & Bù Trừ Dòng Tiền Liên Chi Nhánh
+            Đối Soát Liên Chi Nhánh
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Minh bạch hóa dòng tiền giữa Trụ sở (HQ) và Showroom cho các đơn hàng Click & Collect hoặc điều phối xuất hộ
+            Theo dõi và xác nhận bù trừ doanh thu, công nợ giữa các chi nhánh khi nhận tại quầy khác nơi xuất hoặc xuất hàng hộ
           </p>
         </div>
 
@@ -333,7 +336,7 @@ export const InterBranchSettlementPage = () => {
       </div>
 
       {/* 3 Summary KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Tổng tiền cần hoàn trả chi nhánh */}
         <div className="p-4 bg-slate-900 border border-slate-800 rounded-2xl relative overflow-hidden shadow-xs">
           <div className="flex items-center justify-between">
@@ -381,11 +384,45 @@ export const InterBranchSettlementPage = () => {
           </div>
           <p className="text-[10px] text-slate-500 mt-1">Kế toán HQ đã chuyển khoản cho các chi nhánh</p>
         </div>
+
+        {/* Card 4: Phiếu sai lệch đang mở */}
+        <div className={`p-4 bg-slate-900 border rounded-2xl relative overflow-hidden shadow-xs ${
+          (summary.flaggedCount || 0) > 0 ? 'border-rose-500/40' : 'border-slate-800'
+        }`}>
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-slate-400 uppercase">Phiếu sai lệch đang mở</span>
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold ${
+              (summary.flaggedCount || 0) > 0 ? 'bg-rose-500/15 text-rose-400' : 'bg-slate-800 text-slate-400'
+            }`}>
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <span className={`text-2xl font-black font-mono ${
+              (summary.flaggedCount || 0) > 0 ? 'text-rose-400' : 'text-slate-300'
+            }`}>
+              {summary.flaggedCount || 0}
+            </span>
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1">Chi nhánh báo chưa nhận tiền / lệch số</p>
+        </div>
       </div>
 
       {/* Filter Toolbar */}
       <div className="p-4 bg-slate-900/90 border border-slate-800 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex flex-wrap items-center gap-2.5">
+          {/* Search */}
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Tìm mã phiếu, đơn, mã FT..."
+              className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500"
+            />
+          </div>
+
           {/* Branch Filter */}
           {isSuperAdmin && (
             <div className="flex items-center gap-2 bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
@@ -431,6 +468,7 @@ export const InterBranchSettlementPage = () => {
               <option value="ALL" className="bg-slate-900 text-slate-100">Tất cả trạng thái đối soát</option>
               <option value="PENDING_CLEARING" className="bg-slate-900 text-slate-100">Chờ đối soát thanh toán</option>
               <option value="SETTLED" className="bg-slate-900 text-slate-100">Đã bù trừ hoàn tất</option>
+              <option value="FLAGGED" className="bg-slate-900 text-slate-100">Có sai lệch đang mở</option>
               <option value="CANCELLED" className="bg-slate-900 text-slate-100">Đã hủy (Hoàn/Hủy đơn)</option>
             </select>
           </div>
@@ -454,7 +492,7 @@ export const InterBranchSettlementPage = () => {
             />
           </div>
 
-          {(selectedBranchId !== 'ALL' || statusFilter !== 'ALL' || typeFilter !== 'ALL' || startDate || endDate) && (
+          {(selectedBranchId !== 'ALL' || statusFilter !== 'ALL' || typeFilter !== 'ALL' || startDate || endDate || searchTerm) && (
             <button
               type="button"
               onClick={() => {
@@ -463,6 +501,7 @@ export const InterBranchSettlementPage = () => {
                 setTypeFilter('ALL');
                 setStartDate('');
                 setEndDate('');
+                setSearchTerm('');
               }}
               className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/30 text-xs font-semibold cursor-pointer"
             >
@@ -523,10 +562,10 @@ export const InterBranchSettlementPage = () => {
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-950 text-slate-400 uppercase text-[11px] font-bold border-b border-slate-800">
+            <thead className="bg-slate-950/90 text-slate-400 uppercase tracking-wider text-[11px] font-bold border-b border-slate-800">
               <tr>
                 {isSuperAdmin && (
-                  <th className="py-3.5 px-3 w-10 text-center">
+                  <th className="py-3 px-3 w-10 text-center">
                     <input
                       type="checkbox"
                       checked={allPendingSelected}
@@ -537,15 +576,15 @@ export const InterBranchSettlementPage = () => {
                     />
                   </th>
                 )}
-                <th className="py-3.5 px-4">Mã Phiếu Đối Soát</th>
-                <th className="py-3.5 px-4">Đơn Hàng Gốc</th>
-                <th className="py-3.5 px-4">Kho Xuất Bàn Giao</th>
-                <th className="py-3.5 px-4 text-right">Tổng Đơn Hàng</th>
-                <th className="py-3.5 px-4 text-right">Giá Vốn (COGS)</th>
-                <th className="py-3.5 px-4 text-right">Hoa Hồng (3%)</th>
-                <th className="py-3.5 px-4 text-right">HQ Cần Chuyển Hoàn</th>
-                <th className="py-3.5 px-4 text-center">Trạng Thái</th>
-                <th className="py-3.5 px-4 text-right">Thao Tác</th>
+                <th className="py-3 px-4">Mã Phiếu Đối Soát</th>
+                <th className="py-3 px-4">Đơn Hàng Gốc</th>
+                <th className="py-3 px-4">Kho Xuất Bàn Giao</th>
+                <th className="py-3 px-4 text-right">Tổng Đơn Hàng</th>
+                <th className="py-3 px-4 text-right">Giá Vốn (COGS)</th>
+                <th className="py-3 px-4 text-right">Hoa Hồng (3%)</th>
+                <th className="py-3 px-4 text-right">HQ Cần Chuyển Hoàn</th>
+                <th className="py-3 px-4 text-center">Trạng Thái</th>
+                <th className="py-3 px-4 text-right">Thao Tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
@@ -566,17 +605,20 @@ export const InterBranchSettlementPage = () => {
                   const isSettled = item.status === 'SETTLED';
                   const isCancelled = item.status === 'CANCELLED';
                   const isFlagged = Boolean(item.discrepancyReport?.isFlagged);
+                  const isExpanded = String(expandedId) === String(item._id);
                   const typeMeta = SETTLEMENT_TYPE_META[item.type] || {
                     label: item.type,
                     cls: 'text-slate-400'
                   };
 
                   return (
-                    <tr
-                      key={item._id}
-                      onClick={() => setDetailItem(item)}
-                      className="hover:bg-slate-800/40 transition-colors cursor-pointer"
-                    >
+                    <Fragment key={item._id}>
+                      <tr
+                        onClick={() => setExpandedId((prev) => (String(prev) === String(item._id) ? null : item._id))}
+                        className={`transition-colors cursor-pointer ${
+                          isExpanded ? 'bg-slate-800/70' : 'hover:bg-slate-800/40'
+                        }`}
+                      >
                       {isSuperAdmin && (
                         <td className="py-3.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           {!isSettled && !isCancelled ? (
@@ -655,19 +697,11 @@ export const InterBranchSettlementPage = () => {
                       </td>
                       <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setDetailItem(item)}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                            title="Xem chi tiết đối soát"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
                           {!isSettled && !isCancelled && isSuperAdmin ? (
                             <button
                               type="button"
                               onClick={() => setSelectedForPayout(item)}
-                              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
+                              className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-[11px] transition-colors cursor-pointer inline-flex items-center gap-1"
                             >
                               <CreditCard className="w-3.5 h-3.5" />
                               <span>Duyệt trả</span>
@@ -677,9 +711,153 @@ export const InterBranchSettlementPage = () => {
                               {item.bankTransferRef || 'Đã tất toán'}
                             </span>
                           ) : null}
+                          <span className="p-1.5 rounded-lg bg-slate-800/80 text-slate-300 border border-slate-700/80 inline-flex items-center">
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5 text-blue-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                          </span>
                         </div>
                       </td>
                     </tr>
+
+                    {isExpanded && (
+                      <tr className="bg-slate-950/80">
+                        <td colSpan={isSuperAdmin ? 10 : 9} className="p-0 border-b border-blue-500/30">
+                          <div className="p-5 space-y-4 text-xs">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-2">
+                                <div className="flex justify-between">
+                                  <span className="text-slate-400">Mã đơn hàng gốc:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate(`/portal/branch/orders?search=${encodeURIComponent(item.orderCode)}`)}
+                                    className="font-mono font-bold text-blue-400 hover:text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <span>{item.orderCode}</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </button>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-slate-400">Đơn vị giữ tiền:</span>
+                                  <span className="font-semibold text-slate-200">{item.sourceBranchId?.name || 'Trụ sở chính (HQ)'}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-slate-400">Chi nhánh xuất kho thụ hưởng:</span>
+                                  <span className="font-bold text-white">{item.fulfillingBranchId?.name || 'Showroom'}</span>
+                                </div>
+                                <div className="flex justify-between pt-2 border-t border-slate-800">
+                                  <span className="text-slate-400">Tổng giá trị đơn:</span>
+                                  <span className="font-mono text-slate-200">{formatVND(item.orderAmount)}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-slate-400">Giá vốn hàng bán (COGS):</span>
+                                  <span className="font-mono text-slate-200">{formatVND(item.cogsAmount)}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-slate-400">Hoa hồng dịch vụ showroom (3%):</span>
+                                  <span className="font-mono text-blue-400">+{formatVND(item.fulfillmentFee)}</span>
+                                </div>
+                                <div className="flex justify-between pt-2 border-t border-slate-800 text-sm font-bold">
+                                  <span className="text-slate-200">HQ cần chuyển hoàn:</span>
+                                  <span className="font-mono text-amber-400">{formatVND(item.totalPayableToBranch)}</span>
+                                </div>
+                              </div>
+
+                              <div className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-2 flex flex-col justify-between">
+                                <div className="space-y-2">
+                                  <div className="flex justify-between">
+                                    <span className="text-slate-400">Loại đối soát:</span>
+                                    <span className={`font-semibold ${typeMeta.cls}`}>{typeMeta.label}</span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span className="text-slate-400">Trạng thái:</span>
+                                    <span className="font-bold text-white">{item.status}</span>
+                                  </div>
+                                  {item.bankTransferRef && (
+                                    <div className="flex justify-between">
+                                      <span className="text-slate-400">Mã giao dịch ngân hàng:</span>
+                                      <span className="font-mono text-emerald-400">{item.bankTransferRef}</span>
+                                    </div>
+                                  )}
+                                  {item.clearedById?.fullName && (
+                                    <div className="flex justify-between">
+                                      <span className="text-slate-400">Người duyệt chi:</span>
+                                      <span className="text-slate-200">{item.clearedById.fullName}</span>
+                                    </div>
+                                  )}
+                                  {item.clearedAt && (
+                                    <div className="flex justify-between">
+                                      <span className="text-slate-400">Thời gian tất toán:</span>
+                                      <span className="font-mono text-slate-300">
+                                        {new Date(item.clearedAt).toLocaleString('vi-VN')}
+                                      </span>
+                                    </div>
+                                  )}
+                                  {item.notes && (
+                                    <div className="pt-1">
+                                      <span className="text-slate-400 block mb-0.5">Ghi chú:</span>
+                                      <p className="text-slate-200 bg-slate-950 p-2.5 rounded-xl border border-slate-800">{item.notes}</p>
+                                    </div>
+                                  )}
+                                  {(item.discrepancyReport?.isFlagged || item.discrepancyReport?.resolvedAt) && (
+                                    <div className="pt-2 border-t border-slate-800 space-y-1">
+                                      <span className="text-amber-300 font-bold flex items-center gap-1">
+                                        <AlertTriangle className="w-3.5 h-3.5" />
+                                        {item.discrepancyReport?.isFlagged ? 'Phản ánh sai lệch đang mở:' : 'Lịch sử sai lệch đã xử lý:'}
+                                      </span>
+                                      <p className="text-slate-200 bg-amber-950/30 border border-amber-500/30 p-2.5 rounded-xl">
+                                        {item.discrepancyReport.note}
+                                        {item.discrepancyReport.reportedById?.fullName && (
+                                          <span className="block text-[10px] text-slate-400 mt-1">
+                                            Người báo: {item.discrepancyReport.reportedById.fullName}
+                                          </span>
+                                        )}
+                                      </p>
+                                      {item.discrepancyReport.resolutionNote && (
+                                        <p className="text-emerald-300 bg-emerald-950/30 border border-emerald-500/30 p-2.5 rounded-xl">
+                                          Hướng xử lý HQ: {item.discrepancyReport.resolutionNote}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+
+                                {(item.status === 'SETTLED' && !item.discrepancyReport?.isFlagged) || (isSuperAdmin && item.discrepancyReport?.isFlagged) ? (
+                                  <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
+                                    {item.status === 'SETTLED' && !item.discrepancyReport?.isFlagged && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setModalError('');
+                                          setDiscrepancyNote('');
+                                          setDiscrepancyTarget(item);
+                                        }}
+                                        className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                                      >
+                                        <AlertTriangle className="w-3.5 h-3.5" />
+                                        Báo sai lệch / Chưa nhận tiền
+                                      </button>
+                                    )}
+                                    {isSuperAdmin && item.discrepancyReport?.isFlagged && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setModalError('');
+                                          setResolveNote('');
+                                          setResolveTarget(item);
+                                        }}
+                                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                                      >
+                                        Xác nhận đã xử lý sai lệch
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })
               )}
@@ -704,7 +882,12 @@ export const InterBranchSettlementPage = () => {
 
       {/* Payout Confirmation Modal */}
       {selectedForPayout && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedForPayout(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="font-black text-sm text-white flex items-center gap-2">
@@ -782,171 +965,14 @@ export const InterBranchSettlementPage = () => {
         </div>
       )}
 
-      {/* Detail Modal */}
-      {detailItem && (
-        <div
-          onClick={() => setDetailItem(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl text-xs space-y-4"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div>
-                <h3 className="font-black text-sm text-white">Chi tiết phiếu bù trừ {detailItem.settlementCode}</h3>
-                <p className="text-[11px] text-slate-400 mt-0.5">
-                  {SETTLEMENT_TYPE_META[detailItem.type]?.label || detailItem.type}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDetailItem(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Mã đơn hàng gốc:</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const code = detailItem.orderCode;
-                    setDetailItem(null);
-                    navigate(`/portal/branch/orders?search=${encodeURIComponent(code)}`);
-                  }}
-                  className="font-mono font-bold text-blue-400 hover:text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <span>{detailItem.orderCode}</span>
-                  <ExternalLink className="w-3 h-3" />
-                </button>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Đơn vị giữ tiền:</span>
-                <span className="font-semibold text-slate-200">{detailItem.sourceBranchId?.name || 'Trụ sở chính (HQ)'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Chi nhánh xuất kho thụ hưởng:</span>
-                <span className="font-bold text-white">{detailItem.fulfillingBranchId?.name || 'Showroom'}</span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-800">
-                <span className="text-slate-400">Tổng giá trị đơn:</span>
-                <span className="font-mono text-slate-200">{formatVND(detailItem.orderAmount)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Giá vốn hàng bán (COGS):</span>
-                <span className="font-mono text-slate-200">{formatVND(detailItem.cogsAmount)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Hoa hồng dịch vụ showroom (3%):</span>
-                <span className="font-mono text-blue-400">+{formatVND(detailItem.fulfillmentFee)}</span>
-              </div>
-              <div className="flex justify-between pt-2 border-t border-slate-800 text-sm font-bold">
-                <span className="text-slate-200">HQ cần chuyển hoàn:</span>
-                <span className="font-mono text-amber-400">{formatVND(detailItem.totalPayableToBranch)}</span>
-              </div>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Trạng thái:</span>
-                <span className="font-bold text-white">{detailItem.status}</span>
-              </div>
-              {detailItem.bankTransferRef && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Mã giao dịch ngân hàng:</span>
-                  <span className="font-mono text-emerald-400">{detailItem.bankTransferRef}</span>
-                </div>
-              )}
-              {detailItem.clearedById?.fullName && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Người duyệt chi:</span>
-                  <span className="text-slate-200">{detailItem.clearedById.fullName}</span>
-                </div>
-              )}
-              {detailItem.clearedAt && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Thời gian tất toán:</span>
-                  <span className="font-mono text-slate-300">
-                    {new Date(detailItem.clearedAt).toLocaleString('vi-VN')}
-                  </span>
-                </div>
-              )}
-              {detailItem.notes && (
-                <div className="pt-1">
-                  <span className="text-slate-400 block mb-0.5">Ghi chú:</span>
-                  <p className="text-slate-200 bg-slate-900 p-2.5 rounded-xl border border-slate-800">{detailItem.notes}</p>
-                </div>
-              )}
-              {(detailItem.discrepancyReport?.isFlagged || detailItem.discrepancyReport?.resolvedAt) && (
-                <div className="pt-2 border-t border-slate-800 space-y-1">
-                  <span className="text-amber-300 font-bold flex items-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    {detailItem.discrepancyReport?.isFlagged ? 'Phản ánh sai lệch đang mở:' : 'Lịch sử sai lệch đã xử lý:'}
-                  </span>
-                  <p className="text-slate-200 bg-amber-950/30 border border-amber-500/30 p-2.5 rounded-xl">
-                    {detailItem.discrepancyReport.note}
-                    {detailItem.discrepancyReport.reportedById?.fullName && (
-                      <span className="block text-[10px] text-slate-400 mt-1">
-                        Người báo: {detailItem.discrepancyReport.reportedById.fullName}
-                      </span>
-                    )}
-                  </p>
-                  {detailItem.discrepancyReport.resolutionNote && (
-                    <p className="text-emerald-300 bg-emerald-950/30 border border-emerald-500/30 p-2.5 rounded-xl">
-                      Hướng xử lý HQ: {detailItem.discrepancyReport.resolutionNote}
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap justify-end gap-2">
-              {detailItem.status === 'SETTLED' && !detailItem.discrepancyReport?.isFlagged && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalError('');
-                    setDiscrepancyNote('');
-                    setDiscrepancyTarget(detailItem);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                  Báo sai lệch / Chưa nhận tiền
-                </button>
-              )}
-              {isSuperAdmin && detailItem.discrepancyReport?.isFlagged && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModalError('');
-                    setResolveNote('');
-                    setResolveTarget(detailItem);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
-                >
-                  Xác nhận đã xử lý sai lệch
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setDetailItem(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Batch Payout Modal */}
       {showBatchModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowBatchModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="font-black text-sm text-white flex items-center gap-2">
@@ -1006,7 +1032,12 @@ export const InterBranchSettlementPage = () => {
 
       {/* Report Discrepancy Modal */}
       {discrepancyTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDiscrepancyTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="font-black text-sm text-white flex items-center gap-2">
@@ -1055,7 +1086,12 @@ export const InterBranchSettlementPage = () => {
 
       {/* Resolve Discrepancy Modal */}
       {resolveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setResolveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl text-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="font-black text-sm text-white flex items-center gap-2">

@@ -10,7 +10,6 @@ import {
   Printer,
   Search,
   RefreshCw,
-  Eye,
   Check,
   X,
   PhoneCall,
@@ -575,13 +574,13 @@ export const WarrantyReceptionPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <Wrench className="w-4 h-4" />
-            <span>UC-BM09 • Trung Tâm Kỹ Thuật &amp; Bảo Hành • TechOne Care</span>
+            <span>Trung Tâm Kỹ Thuật &amp; Bảo Hành</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Quản Lý Vòng Đời Bảo Hành &amp; Sửa Chữa Thiết Bị
+            Tiếp Nhận Bảo Hành
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Quy trình chuẩn 6 bước: Tiếp nhận ➔ Chẩn đoán &amp; Báo giá ➔ Phê duyệt ➔ Sửa chữa ➔ Bàn giao trả máy &amp; Lưu vết kỹ thuật.
+            Tiếp nhận máy bảo hành, chẩn đoán báo giá, cập nhật tiến độ sửa chữa và bàn giao trả khách.
           </p>
         </div>
 
@@ -713,7 +712,7 @@ export const WarrantyReceptionPage = () => {
                   value={onlineSearch}
                   onChange={(e) => setOnlineSearch(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && fetchOnlineRequests(false)}
-                  placeholder="Mã CMP, Serial, SĐT..."
+                  placeholder="Mã khiếu nại, Serial, số điện thoại..."
                   className="pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500"
                 />
               </div>
@@ -731,7 +730,7 @@ export const WarrantyReceptionPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   <th className="py-3 px-4">Mã Yêu Cầu &amp; Ngày Gửi</th>
                   <th className="py-3 px-4">Serial / Đơn Gốc</th>
                   <th className="py-3 px-4">Khách Hàng</th>
@@ -874,7 +873,7 @@ export const WarrantyReceptionPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                   <th className="py-3 px-4">Mã Phiếu &amp; Ngày Nhận</th>
                   <th className="py-3 px-4">Serial / Thiết Bị</th>
                   <th className="py-3 px-4">Khách Hàng</th>
@@ -910,7 +909,8 @@ export const WarrantyReceptionPage = () => {
                     return (
                       <tr
                         key={t._id || t.ticketCode}
-                        className="hover:bg-slate-850/60 transition-colors"
+                        onClick={() => setDetailTicket(t)}
+                        className="hover:bg-slate-800/40 transition-colors cursor-pointer"
                       >
                         <td className="py-3 px-4">
                           <div className="font-mono font-bold text-blue-400">{t.ticketCode}</div>
@@ -957,7 +957,7 @@ export const WarrantyReceptionPage = () => {
                           )}
                         </td>
 
-                        <td className="py-3 px-4 text-center">
+                        <td className="py-3 px-4 text-center" onClick={(e) => e.stopPropagation()}>
                           {isManagerOrAdmin ? (
                             <select
                               value={currentStatus}
@@ -1000,7 +1000,7 @@ export const WarrantyReceptionPage = () => {
                           )}
                         </td>
 
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1.5 flex-wrap">
                             {/* Mốc 2: Chuyển Kỹ thuật (RECEIVED -> DIAGNOSING) hoặc Cập nhật KQ Kỹ thuật & Rút máy sớm */}
                             {['RECEIVED', 'DIAGNOSING'].includes(currentStatus) && (
@@ -1034,7 +1034,7 @@ export const WarrantyReceptionPage = () => {
                                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-semibold transition-colors shadow-sm cursor-pointer"
                                 >
                                   <Wrench className="w-3 h-3" />
-                                  {currentStatus === 'RECEIVED' ? 'KQ nhanh / Báo giá' : 'Cập nhật KQ & Báo giá'}
+                                  {currentStatus === 'RECEIVED' ? 'Kết quả nhanh / Báo giá' : 'Cập nhật kết quả & Báo giá'}
                                 </button>
                                 <button
                                   type="button"
@@ -1145,16 +1145,7 @@ export const WarrantyReceptionPage = () => {
                               </button>
                             )}
 
-                            {/* View Detail & Print receipt */}
-                            <button
-                              type="button"
-                              onClick={() => setDetailTicket(t)}
-                              title="Xem chi tiết hồ sơ bảo hành"
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold transition-colors"
-                            >
-                              <Eye className="w-3 h-3" />
-                            </button>
-
+                            {/* Print receipt */}
                             <button
                               type="button"
                               onClick={() =>
@@ -1189,7 +1180,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 0. Modal: Chuyển thiết bị sang Kỹ thuật / TTBH (RECEIVED -> DIAGNOSING) */}
       {sendingToTechTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSendingToTechTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitStartDiagnosis}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1273,7 +1269,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 1. Modal: Bước 4 - Chẩn đoán & Báo giá */}
       {diagnosingTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDiagnosingTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitDiagnosis}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1437,7 +1438,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 2. Modal: Bước 4 - Ghi nhận duyệt báo giá */}
       {approvingTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setApprovingTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitApproval}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1523,7 +1529,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 3. Modal: Bước 5 - Hoàn thành sửa chữa */}
       {completingTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCompletingTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitCompleteRepair}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1598,7 +1609,12 @@ export const WarrantyReceptionPage = () => {
         const isRejectedHandover = handingOverTicket.status === 'REPAIR_REJECTED';
         const payableAmount = isRejectedHandover ? 0 : (handingOverTicket.quotation?.totalCost || 0);
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+          <div
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setHandingOverTicket(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+          >
             <form
               onSubmit={handleSubmitHandover}
               className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1716,7 +1732,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 4b. Modal: Khách rút máy về sớm (RECEIVED / DIAGNOSING -> CANCELLED) */}
       {cancellingTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setCancellingTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitCancelTicket}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1773,7 +1794,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 4c. Modal: Đóng yêu cầu Online khi khách không đến */}
       {dismissingRequest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDismissingRequest(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <form
             onSubmit={handleSubmitDismissOnline}
             className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-5 space-y-4 text-slate-100"
@@ -1830,7 +1856,12 @@ export const WarrantyReceptionPage = () => {
 
       {/* 5. Modal: Chi tiết toàn bộ hồ sơ bảo hành */}
       {detailTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDetailTicket(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden p-6 space-y-4 text-slate-100 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>

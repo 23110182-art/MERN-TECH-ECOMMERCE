@@ -288,13 +288,13 @@ export const BranchStaffPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
             <Users className="w-4 h-4" />
-            <span>Quản Trị Đội Ngũ Chi Nhánh • UC-BM-01 &amp; UC-BM-02</span>
+            <span>Quản Trị Đội Ngũ Chi Nhánh</span>
           </div>
           <h1 className="text-xl font-black text-white tracking-tight">
-            Nhân Sự Chi Nhánh &amp; Bảng Xếp Hạng KPI
+            Nhân Sự &amp; KPI Chi Nhánh
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Theo dõi doanh số từng thu ngân, tỷ lệ hoàn hàng và cấp/khóa tài khoản STAFF tại chi nhánh
+            Theo dõi doanh số, tỷ lệ hoàn hàng của nhân viên và quản lý tài khoản làm việc tại chi nhánh
           </p>
         </div>
 
@@ -804,7 +804,7 @@ export const BranchStaffPage = () => {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Tìm theo tên, email, SĐT nhân viên..."
+                placeholder="Tìm theo tên, email, số điện thoại nhân viên..."
                 className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-none focus:border-blue-500"
               />
             </div>
@@ -943,7 +943,12 @@ export const BranchStaffPage = () => {
 
       {/* Modal Set KPI & Commission Rate (Có cơ sở dữ liệu lịch sử 6 tháng) */}
       {kpiModalStaff && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setKpiModalStaff(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -1083,7 +1088,12 @@ export const BranchStaffPage = () => {
 
       {/* Modal Confirm Lock / Unlock User */}
       {confirmStatusUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmStatusUser(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 space-y-4 text-xs">
             <div className="flex items-center gap-2.5">
               <div

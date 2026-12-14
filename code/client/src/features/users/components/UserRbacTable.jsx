@@ -300,7 +300,12 @@ export const UserRbacTable = ({
 
       {/* Confirm Branch Transfer Modal */}
       {pendingBranchChange && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPendingBranchChange(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs"
+        >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-xl bg-blue-500/15 border border-blue-500/30 text-blue-400">
@@ -340,7 +345,12 @@ export const UserRbacTable = ({
 
       {/* Quick Password Reset Modal */}
       {passwordTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPasswordTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs"
+        >
           <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">

@@ -240,7 +240,7 @@ export const ManagerApprovalsPage = () => {
                 {returnList
                   .map(
                     (it, idx) =>
-                      `${it.sku || it.productName || `SP #${idx + 1}`} (SL: ${it.quantity || 1}${
+                      `${it.sku || it.productName || `Sản phẩm #${idx + 1}`} (Số lượng: ${it.quantity || 1}${
                         it.condition === 'DEFECTIVE' ? ' - Lỗi DEFECTIVE' : ''
                       })`
                   )
@@ -253,7 +253,7 @@ export const ManagerApprovalsPage = () => {
               Hàng đổi mới:{' '}
               <span className="text-emerald-300">
                 {newList
-                  .map((it, idx) => `${it.sku || it.productName || `SP #${idx + 1}`} (SL: ${it.quantity || 1})`)
+                  .map((it, idx) => `${it.sku || it.productName || `Sản phẩm #${idx + 1}`} (Số lượng: ${it.quantity || 1})`)
                   .join(', ')}
               </span>
             </div>
@@ -311,25 +311,25 @@ export const ManagerApprovalsPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400 mb-1">
             <ShieldCheck className="w-4 h-4" />
-            <span>Kiểm Soát Đặc Quyền • UC-BM-04</span>
+            <span>Kiểm Soát Phê Duyệt</span>
           </div>
           <h1 className="text-xl font-black text-white">
             {canReview
               ? isSuperAdmin && levelView === 'EXECUTIVE'
-                ? 'Phê Duyệt Tối Cao'
+                ? 'Phê Duyệt Cấp Trụ Sở (HQ)'
                 : isSuperAdmin
-                  ? 'Tất Cả Yêu Cầu Phê Duyệt'
-                  : 'Phê Duyệt Đặc Quyền Chi Nhánh'
-              : 'Yêu Cầu Phê Duyệt Đã Gửi'}
+                  ? 'Phê Duyệt Yêu Cầu Toàn Chuỗi'
+                  : 'Phê Duyệt Yêu Cầu Chi Nhánh'
+              : 'Yêu Cầu Chờ Duyệt'}
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             {canReview
               ? isSuperAdmin && levelView === 'EXECUTIVE'
-                ? 'Danh sách mặc định chỉ gồm yêu cầu đã chuyển lên HQ cần admin duyệt tối cao.'
+                ? 'Danh sách các yêu cầu đã chuyển lên HQ cần Admin phê duyệt.'
                 : isSuperAdmin
-                  ? 'Đang xem mọi cấp phê duyệt trong hệ thống.'
-                  : 'Xác nhận Duyệt & Tự động thực thi hoàn tiền lớn, phiếu chi két lớn & hủy hóa đơn POS'
-              : 'Theo dõi trạng thái các yêu cầu vượt ngưỡng bạn đã gửi lên Quản lý chi nhánh'}
+                  ? 'Theo dõi và xử lý mọi yêu cầu phê duyệt trong hệ thống.'
+                  : 'Xác nhận duyệt hoàn tiền lớn, phiếu chi vượt ngưỡng và hủy hóa đơn tại quầy.'
+              : 'Theo dõi trạng thái các yêu cầu vượt ngưỡng bạn đã gửi lên Quản lý chi nhánh.'}
           </p>
         </div>
 
@@ -629,7 +629,12 @@ export const ManagerApprovalsPage = () => {
 
       {/* Approve Confirmation Modal */}
       {approveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setApproveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
@@ -681,7 +686,12 @@ export const ManagerApprovalsPage = () => {
 
       {/* Reject Reason Modal */}
       {rejectTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRejectTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <XCircle className="w-4 h-4 text-rose-400" />

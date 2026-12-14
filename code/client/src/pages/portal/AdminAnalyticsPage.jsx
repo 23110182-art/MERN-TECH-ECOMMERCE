@@ -167,18 +167,18 @@ export const AdminAnalyticsPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <BarChart3 className="w-4 h-4" />
-            <span>Phân Tích Kinh Doanh • Business Intelligence &amp; Forecasting</span>
+            <span>Báo Cáo Tài Chính Toàn Chuỗi</span>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 mt-0.5">
             <h1 className="text-xl font-black text-slate-100 tracking-tight">
-              Phân Tích Hiệu Quả Chi Nhánh
+              Báo Cáo Doanh Thu &amp; Lãi Lỗ
             </h1>
             <span className="px-2.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 rounded-full text-[11px] font-bold">
               Dữ liệu thực tế • P&amp;L ước tính
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
-            So sánh doanh thu, lợi nhuận và chỉ số vận hành theo chi nhánh
+            Theo dõi doanh thu, giá vốn, chi phí vận hành và lợi nhuận theo từng chi nhánh hoặc toàn chuỗi
           </p>
         </div>
       </div>

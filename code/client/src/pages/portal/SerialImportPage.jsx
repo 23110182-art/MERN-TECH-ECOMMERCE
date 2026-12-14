@@ -225,13 +225,13 @@ export const SerialImportPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <QrCode className="w-4 h-4" />
-            <span>Nạp Tồn Đầu Kỳ (Day-0) • Dành riêng cho Super Admin</span>
+            <span>Nhập Tồn Kho Hàng Loạt</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Nạp Tồn Đầu Kỳ &amp; Nhập Lô Ngoại Lệ (Excel)
+            Nhập Tồn Kho Excel
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Chỉ dùng khi khởi tạo tồn kho ban đầu hoặc xử lý ngoại lệ. Hàng nhập từ Nhà cung cấp vui lòng thực hiện qua mục <strong>Kho Tổng &amp; NCC (PO)</strong>.
+            Chỉ dùng khi khởi tạo tồn kho ban đầu hoặc nhập ngoại lệ. Hàng nhập từ nhà cung cấp vui lòng thực hiện tại mục <strong>Kho Tổng &amp; Nhà Cung Cấp</strong>.
           </p>
         </div>
 

@@ -333,13 +333,13 @@ export const OrderDispatchPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <Truck className="w-4 h-4" />
-            <span>Điều Phối Đa Kênh • Omnichannel Fulfillment</span>
+            <span>Điều Phối Giao Hàng Toàn Chuỗi</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Điều Phối Đơn Hàng B2C &amp; Phân Bổ Chi Nhánh
+            Điều Phối Đơn Online
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Tự động gợi ý chi nhánh xuất kho gần nhất, quản lý SLA giao nhanh 2 giờ và quét mã Serial trước khi bàn giao
+            Tự động gợi ý chi nhánh gần địa chỉ giao hàng và đủ tồn kho nhất để phân bổ đơn giao tận nơi
           </p>
         </div>
 
@@ -448,7 +448,12 @@ export const OrderDispatchPage = () => {
 
       {/* Order Detail Modal */}
       {selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setSelectedOrder(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden text-slate-100 max-h-[90vh] flex flex-col">
             <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
               <div>

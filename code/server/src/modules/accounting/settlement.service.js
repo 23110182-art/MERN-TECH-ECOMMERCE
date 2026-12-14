@@ -198,6 +198,8 @@ export class SettlementService {
       type,
       startDate,
       endDate,
+      search,
+      flaggedOnly,
       page = 1,
       limit = 20
     } = query;
@@ -231,6 +233,29 @@ export class SettlementService {
 
     if (status && status !== 'ALL') {
       filter.status = status;
+    }
+
+    if (flaggedOnly === 'true' || flaggedOnly === true) {
+      filter['discrepancyReport.isFlagged'] = true;
+    }
+
+    if (search && String(search).trim()) {
+      const escaped = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'i');
+      const searchCond = {
+        $or: [
+          { settlementCode: regex },
+          { orderCode: regex },
+          { bankTransferRef: regex },
+          { notes: regex }
+        ]
+      };
+      if (filter.$or) {
+        filter.$and = [{ $or: filter.$or }, searchCond];
+        delete filter.$or;
+      } else {
+        Object.assign(filter, searchCond);
+      }
     }
 
     if (type && type !== 'ALL') {
@@ -281,6 +306,11 @@ export class SettlementService {
               $sum: {
                 $cond: [{ $ne: ['$status', SETTLEMENT_STATUS.CANCELLED] }, '$fulfillmentFee', 0]
               }
+            },
+            flaggedCount: {
+              $sum: {
+                $cond: [{ $eq: ['$discrepancyReport.isFlagged', true] }, 1, 0]
+              }
             }
           }
         }
@@ -290,7 +320,8 @@ export class SettlementService {
     const summary = summaryAgg[0] || {
       totalPendingPayable: 0,
       totalSettled: 0,
-      totalFulfillmentFees: 0
+      totalFulfillmentFees: 0,
+      flaggedCount: 0
     };
 
     return {

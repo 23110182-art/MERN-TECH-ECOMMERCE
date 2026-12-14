@@ -433,7 +433,7 @@ export const OrderDetailPage = () => {
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">SL:</span>{' '}
+                    <span className="text-slate-400">Số lượng:</span>{' '}
                     <span className="font-bold text-slate-900">{item.quantity}</span>
                   </div>
                   <div className="min-w-[120px]">

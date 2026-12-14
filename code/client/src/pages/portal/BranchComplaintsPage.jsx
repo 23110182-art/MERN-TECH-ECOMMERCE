@@ -221,13 +221,13 @@ export const BranchComplaintsPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-rose-400 mb-1">
             <MessageSquareWarning className="w-4 h-4" />
-            <span>Xử Lý Khủng Hoảng &amp; Chăm Sóc SLA • UC-BM-08</span>
+            <span>Chăm Sóc Khách Hàng &amp; Hậu Mãi</span>
           </div>
           <h1 className="text-xl font-black text-white">
-            Tiếp Nhận Khiếu Nại &amp; Theo Dõi Bảo Hành Chuỗi
+            Khiếu Nại &amp; Hậu Mãi
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Giám sát SLA xử lý (Khẩn cấp 4h • Nghiêm trọng 24h • Thường 48h) và phiếu bảo hành chờ khách/trễ hẹn
+            Theo dõi thời hạn xử lý khiếu nại (Khẩn cấp 4h • Nghiêm trọng 24h • Thường 48h) và các phiếu bảo hành trễ hẹn
           </p>
         </div>
 
@@ -338,7 +338,7 @@ export const BranchComplaintsPage = () => {
                   setSearchTerm(e.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Tìm mã phiếu, đơn, SĐT, tên..."
+                placeholder="Tìm mã phiếu, đơn, số điện thoại, tên..."
                 className="bg-transparent text-slate-100 text-xs focus:outline-none w-full"
               />
             </div>
@@ -522,7 +522,7 @@ export const BranchComplaintsPage = () => {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-300">
               <thead>
-                <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold uppercase text-slate-400">
+                <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   <th className="py-3 px-4">Mã Phiếu / Serial</th>
                   <th className="py-3 px-4">Thiết bị</th>
                   <th className="py-3 px-4">Khách hàng</th>
@@ -532,7 +532,7 @@ export const BranchComplaintsPage = () => {
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {watchlist.map((t) => (
-                  <tr key={t._id} className="hover:bg-slate-800/30">
+                  <tr key={t._id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-3 px-4 font-mono">
                       <span className="font-bold text-cyan-400 block">{t.ticketCode}</span>
                       <span className="text-[11px] text-slate-500">{t.serialNumber}</span>
@@ -584,7 +584,12 @@ export const BranchComplaintsPage = () => {
 
       {/* Create Complaint Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowCreate(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">Tiếp nhận Ca Khiếu nại Mới (Escalation)</h3>
             <form onSubmit={handleCreateSubmit} className="space-y-3 text-xs">
@@ -618,7 +623,7 @@ export const BranchComplaintsPage = () => {
                   required
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="SĐT khách (VD: 0909...) *"
+                  placeholder="Số điện thoại khách (VD: 0909...) *"
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl font-mono text-white"
                 />
                 <input
@@ -679,7 +684,12 @@ export const BranchComplaintsPage = () => {
 
       {/* Resolve Modal */}
       {resolveTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setResolveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
             <h3 className="text-sm font-bold text-white">Xử lý khiếu nại {resolveTarget.complaintCode}</h3>
             <form onSubmit={handleResolveSubmit} className="space-y-3 text-xs">
