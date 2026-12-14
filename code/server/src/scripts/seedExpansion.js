@@ -2615,7 +2615,7 @@ export async function seedExpansionData({
       orderType: ORDER_TYPES.B2C_ONLINE,
       fulfillmentMethod: FULFILLMENT_METHODS.CLICK_COLLECT,
       branchId: branchQ1._id,
-      staffId: staffQ1User._id,
+      staffId: staff2Q1User._id,
       customerId: customerUser._id,
       customerInfo: {
         fullName: customerUser.fullName,
@@ -2642,8 +2642,8 @@ export async function seedExpansionData({
       paymentMethod: PAYMENT_METHODS.CASH,
       paymentStatus: PAYMENT_STATUS.REFUNDED,
       orderStatus: ORDER_STATUS.RETURNED,
-      completedAt: daysAgo(5),
-      createdAt: daysAgo(5)
+      completedAt: daysAgo(6),
+      createdAt: daysAgo(6)
     }
   ]);
 
