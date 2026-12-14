@@ -288,7 +288,6 @@ export const PortalLayout = () => {
   const superAdminSupplyLinks = [
     { to: '/portal/hq/procurement', label: 'Kho Tổng & NCC', badge: 'PO / Công nợ', icon: Truck },
     { to: '/portal/hq/supply-chain', label: 'Chuỗi Cung Ứng Min/Max', badge: 'Auto / 30d', icon: ArrowLeftRight },
-    { to: '/portal/inventory?tab=transfers', label: 'Điều Chuyển Kho', badge: 'P-20', icon: ArrowLeftRight },
     { to: '/portal/admin/orders-dispatch', label: 'Điều Phối Đơn B2C', badge: 'SLA', icon: Truck }
   ];
 
@@ -302,8 +301,6 @@ export const PortalLayout = () => {
     { to: '/portal/inventory', label: 'Kho Chi Nhánh', badge: '5-in-1', icon: Layers },
     { to: '/portal/branch/orders', label: 'Đơn Hàng Chi Nhánh', badge: 'POS & B2C', icon: ShoppingBag },
     { to: '/portal/shifts', label: 'Két Tiền & Ca Thu Ngân', badge: 'Kiểm quỹ', icon: Coins },
-    { to: '/portal/branch/staff', label: 'Nhân Sự & KPI Đội Ngũ', badge: 'Team', icon: Users },
-    { to: '/portal/branch/analytics', label: 'Chiến Lược Chi Nhánh', badge: 'BI+', icon: BarChart3 },
     { to: '/portal/manager/approvals', label: 'Phê Duyệt Đặc Quyền', badge: 'Duyệt', icon: ShieldCheck }
   ];
 

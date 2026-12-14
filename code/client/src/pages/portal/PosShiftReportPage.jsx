@@ -22,12 +22,14 @@ import {
   Banknote,
   ShieldAlert,
   X,
-  Clock
+  Clock,
+  Receipt
 } from 'lucide-react';
 import posShiftService from '../../features/pos/services/posShiftService.js';
 import { branchService } from '../../features/branches/services/branchService.js';
 import DataTablePagination from '../../components/common/DataTablePagination.jsx';
 import ShiftHandoverPrintModal from '../../features/pos/components/ShiftHandoverPrintModal.jsx';
+import OpexManagementTab from '../../features/finance/components/OpexManagementTab.jsx';
 
 const formatVND = (val) => `${Number(val || 0).toLocaleString('vi-VN')} ₫`;
 
@@ -42,6 +44,8 @@ export const PosShiftReportPage = () => {
   const authUser = useSelector((state) => state.auth?.user);
   const isSuperAdmin = authUser?.role === 'SUPER_ADMIN';
   const isManagerOrAdmin = ['BRANCH_MANAGER', 'SUPER_ADMIN'].includes(authUser?.role);
+  const [activeSection, setActiveSection] = useState('SHIFTS');
+  const [renderNow] = useState(() => Date.now());
 
   const [shifts, setShifts] = useState([]);
   const [summary, setSummary] = useState({
@@ -193,12 +197,19 @@ export const PosShiftReportPage = () => {
   };
 
   useEffect(() => {
-    loadShifts();
+    const timer = setTimeout(() => loadShifts(), 0);
+    return () => clearTimeout(timer);
   }, [loadShifts]);
 
   // Reset page when filter changes
   useEffect(() => {
-    setCurrentPage(1);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setCurrentPage(1);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedBranchId, statusFilter, discrepancyFilter, cashierFilter]);
 
   const handleResolveDiscrepancy = async (shiftId, e) => {
@@ -299,6 +310,39 @@ export const PosShiftReportPage = () => {
         </div>
       </div>
 
+      {isManagerOrAdmin && (
+        <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+          <button
+            type="button"
+            onClick={() => setActiveSection('SHIFTS')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+              activeSection === 'SHIFTS'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/20'
+                : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            <Coins className="w-3.5 h-3.5" />
+            <span>Ca &amp; Két Tiền Thu Ngân</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection('OPEX')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+              activeSection === 'OPEX'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            <Receipt className="w-3.5 h-3.5" />
+            <span>Chi Phí Vận Hành (OPEX)</span>
+          </button>
+        </div>
+      )}
+
+      {isManagerOrAdmin && activeSection === 'OPEX' ? (
+        <OpexManagementTab branches={branches} authUser={authUser} />
+      ) : (
+        <>
       {/* Live Cash Monitor Banner */}
       {isManagerOrAdmin && monitorData && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -618,7 +662,7 @@ export const PosShiftReportPage = () => {
                     0
                   );
                   const openHours = isOpen
-                    ? Math.floor((Date.now() - new Date(shift.openedAt).getTime()) / (1000 * 60 * 60))
+                    ? Math.floor((renderNow - new Date(shift.openedAt).getTime()) / (1000 * 60 * 60))
                     : 0;
                   const isOverdueOpen = isOpen && openHours >= 12;
 
@@ -1346,6 +1390,8 @@ export const PosShiftReportPage = () => {
         onClose={() => setPrintShift(null)}
         shift={printShift}
       />
+        </>
+      )}
     </div>
   );
 };

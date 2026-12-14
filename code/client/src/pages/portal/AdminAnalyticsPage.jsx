@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useSelector } from 'react-redux';
 import {
   BarChart3,
   Calendar,
@@ -49,9 +48,6 @@ const resolvePeriod = ({ type, month, quarter, year, startMonth, endMonth }) => 
 };
 
 export const AdminAnalyticsPage = () => {
-  const authUser = useSelector((state) => state.auth?.user);
-  const isSuperAdmin = authUser?.role === 'SUPER_ADMIN';
-
   const [selectedBranch, setSelectedBranch] = useState('ALL');
   const [periodType, setPeriodType] = useState('MONTH');
   const [periodMonth, setPeriodMonth] = useState(currentMonthKey);
@@ -68,9 +64,6 @@ export const AdminAnalyticsPage = () => {
 
   const [pnlData, setPnlData] = useState(null);
   const [selectedPnlBranch, setSelectedPnlBranch] = useState(null);
-  const [hqOpexForm, setHqOpexForm] = useState({ monthKey: currentMonthKey(), items: [{ category: 'RENT', amount: '', description: '' }] });
-  const [hqOpexSaving, setHqOpexSaving] = useState(false);
-  const [hqOpexFeedback, setHqOpexFeedback] = useState(null);
 
   const loadReports = useCallback(async ({ branchId = selectedBranch, period = { label: 'Toàn bộ lịch sử' } } = {}) => {
     setIsLoading(true);
@@ -138,59 +131,9 @@ export const AdminAnalyticsPage = () => {
     };
   }, [periodType, periodMonth, periodQuarter, periodYear, customStartMonth, customEndMonth, selectedBranch, loadReports]);
 
-  const hqBranch = branches.find((branch) => branch.isHeadquarter || branch.branchCode === 'BR-HQ');
   const retailBranches = branches.filter(
     (branch) => branch.isActive !== false && !branch.isHeadquarter && branch.branchCode !== 'BR-HQ'
   );
-
-  const updateHqOpexItem = (index, field, value) => {
-    setHqOpexForm((current) => ({
-      ...current,
-      items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [field]: value } : item)
-    }));
-  };
-
-  const addHqOpexItem = () => {
-    setHqOpexForm((current) => ({ ...current, items: [...current.items, { category: 'OTHER', amount: '', description: '' }] }));
-  };
-
-  const removeHqOpexItem = (index) => {
-    setHqOpexForm((current) => ({ ...current, items: current.items.filter((_, itemIndex) => itemIndex !== index) }));
-  };
-
-  const handleCreateHqOpex = async (event) => {
-    event.preventDefault();
-    if (!hqBranch?._id) return;
-    setHqOpexSaving(true);
-    setHqOpexFeedback(null);
-    try {
-      const result = await hqService.createExpense({
-        branchId: hqBranch._id,
-        monthKey: hqOpexForm.monthKey,
-        items: hqOpexForm.items.map((item) => ({
-          category: item.category,
-          amount: Number(item.amount),
-          description: item.description.trim()
-        }))
-      });
-      const expense = result?.expense || result?.data?.expense;
-      setHqOpexFeedback({
-        type: 'success',
-        message: expense?.status === 'APPROVED'
-          ? `Đã tạo và tự duyệt phiếu OPEX ${expense.expenseCode || ''} cho trụ sở chính.`
-          : 'Đã tạo phiếu OPEX cho trụ sở chính.'
-      });
-      setHqOpexForm((current) => ({ ...current, items: [{ category: 'RENT', amount: '', description: '' }] }));
-      await loadReports({ branchId: selectedBranch, period: appliedPeriod });
-    } catch (err) {
-      setHqOpexFeedback({
-        type: 'error',
-        message: err.response?.data?.message || err.message || 'Không thể tạo phiếu OPEX trụ sở chính.'
-      });
-    } finally {
-      setHqOpexSaving(false);
-    }
-  };
 
   const operationalRowsByBranch = new Map((analyticsData.branchPerformance || []).map((row) => [String(row.branchId), row]));
   const branchPerformanceRows = (pnlData?.branchPnl || [])
@@ -294,50 +237,6 @@ export const AdminAnalyticsPage = () => {
               </select>
             </div>
           </div>
-
-          {isSuperAdmin && (
-            <form onSubmit={handleCreateHqOpex} className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-              <div>
-                <h2 className="text-sm font-bold text-white">Phiếu OPEX trụ sở chính</h2>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {hqBranch
-                    ? `Chi nhánh hạch toán: ${hqBranch.branchCode} · ${hqBranch.branchName || hqBranch.name}. Admin tạo phiếu sẽ tự duyệt; ngưỡng Executive của phiếu chi nhánh tính trên tổng các khoản.`
-                    : 'Chưa tìm thấy chi nhánh trụ sở chính BR-HQ; hiện chưa thể tạo phiếu.'}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="text-xs text-slate-400">Tháng hạch toán</label>
-                <input type="month" required value={hqOpexForm.monthKey} onChange={(event) => setHqOpexForm((current) => ({ ...current, monthKey: event.target.value }))} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white [color-scheme:dark]" />
-              </div>
-              <div className="space-y-2">
-                {hqOpexForm.items.map((item, index) => (
-                  <div key={index} className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1fr_2fr_auto]">
-                    <select required value={item.category} onChange={(event) => updateHqOpexItem(index, 'category', event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white [color-scheme:dark]">
-                      <option value="RENT">Thuê mặt bằng</option><option value="UTILITIES">Điện / Nước / Internet</option><option value="PAYROLL">Quỹ lương cố định</option><option value="MARKETING">Marketing</option><option value="MAINTENANCE">Sửa chữa &amp; Bảo trì</option><option value="OTHER">Chi phí khác</option>
-                    </select>
-                    <input type="number" min="1000" required value={item.amount} onChange={(event) => updateHqOpexItem(index, 'amount', event.target.value)} placeholder="Số tiền (₫)" className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white" />
-                    <input required minLength="2" maxLength="400" value={item.description} onChange={(event) => updateHqOpexItem(index, 'description', event.target.value)} placeholder="Diễn giải / chứng từ khoản chi" className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-white" />
-                    <button type="button" disabled={hqOpexForm.items.length === 1} onClick={() => removeHqOpexItem(index)} className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 disabled:opacity-40">Xóa dòng</button>
-                  </div>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button type="button" onClick={addHqOpexItem} disabled={hqOpexForm.items.length >= 30} className="rounded-lg border border-indigo-500/40 px-3 py-2 text-xs font-semibold text-indigo-300 disabled:opacity-40">+ Thêm khoản chi</button>
-                <div className="flex items-center gap-3">
-                  <span className="text-xs text-slate-400">Tổng phiếu</span>
-                  <strong className="font-mono text-sm text-white">{hqOpexForm.items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0).toLocaleString('vi-VN')} ₫</strong>
-                  <button type="submit" disabled={hqOpexSaving || !hqBranch} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
-                    {hqOpexSaving ? 'Đang lưu...' : 'Tạo & tự duyệt OPEX'}
-                  </button>
-                </div>
-              </div>
-              {hqOpexFeedback && (
-                <p className={`text-xs ${hqOpexFeedback.type === 'success' ? 'text-emerald-300' : 'text-rose-300'}`}>
-                  {hqOpexFeedback.message}
-                </p>
-              )}
-            </form>
-          )}
 
           <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
             {summaryMetrics.map((metric) => (
