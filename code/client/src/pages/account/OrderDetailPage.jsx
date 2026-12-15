@@ -20,7 +20,9 @@ import {
 import { orderService } from '../../features/orders/services/orderService.js';
 import { reviewService } from '../../features/reviews/services/reviewService.js';
 import userService from '../../features/users/services/userService.js';
+import complaintService from '../../features/complaints/services/complaintService.js';
 import CustomerSupportModal from '../../features/complaints/components/CustomerSupportModal.jsx';
+import Toast from '../../components/common/Toast.jsx';
 
 const REVIEW_TAGS = [
   'Tư vấn nhiệt tình',
@@ -44,6 +46,8 @@ export const OrderDetailPage = () => {
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [supportSerial, setSupportSerial] = useState('');
   const [supportBanner, setSupportBanner] = useState('');
+  const [orderComplaints, setOrderComplaints] = useState([]);
+  const [toast, setToast] = useState(null);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
@@ -59,9 +63,10 @@ export const OrderDetailPage = () => {
     const fetchOrderDetail = async () => {
       try {
         setError('');
-        const [detail, myReviews] = await Promise.all([
+        const [detail, myReviews, myComplaints] = await Promise.all([
           orderService.getMyOrderDetail(id),
-          reviewService.getMyReviews().catch(() => [])
+          reviewService.getMyReviews().catch(() => []),
+          complaintService.getMyRequests().catch(() => [])
         ]);
         if (!ignore) {
           setOrder(detail);
@@ -69,6 +74,10 @@ export const OrderDetailPage = () => {
             (r) => String(r.orderId) === String(detail?._id || detail?.id || '')
           );
           setExistingReview(matched || null);
+          const relatedComplaints = (Array.isArray(myComplaints) ? myComplaints : []).filter(
+            (c) => c.orderCode && detail?.orderCode && c.orderCode === detail.orderCode
+          );
+          setOrderComplaints(relatedComplaints);
         }
       } catch (err) {
         if (!ignore) {
@@ -321,6 +330,60 @@ export const OrderDetailPage = () => {
           </span>
         </div>
       </div>
+
+      {supportBanner && (
+        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{supportBanner}</span>
+          </div>
+          <Link
+            to="/account/profile"
+            className="text-emerald-900 underline font-bold hover:text-emerald-700"
+          >
+            Xem tại Hồ sơ →
+          </Link>
+        </div>
+      )}
+
+      {orderComplaints.length > 0 && (
+        <div className="bg-white rounded-3xl border border-amber-200/80 p-5 shadow-xs space-y-2.5">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-amber-800">
+            Yêu cầu Bảo hành / Hỗ trợ của đơn này ({orderComplaints.length})
+          </h3>
+          <div className="space-y-2">
+            {orderComplaints.map((c) => (
+              <div
+                key={c._id}
+                className="p-3 rounded-2xl bg-amber-50/50 border border-amber-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-blue-600">{c.complaintCode}</span>
+                    <span className="font-semibold text-slate-800">{c.description}</span>
+                  </div>
+                  {c.resolutionNote && (
+                    <p className="text-[11px] text-emerald-700 mt-1">
+                      <strong>Phản hồi chi nhánh:</strong> {c.resolutionNote}
+                    </p>
+                  )}
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0 self-start sm:self-center">
+                  {c.status === 'OPEN'
+                    ? 'Chờ tiếp nhận'
+                    : c.status === 'INVESTIGATING'
+                    ? 'Đang xử lý'
+                    : c.status === 'RESOLVED'
+                    ? 'Đã giải quyết'
+                    : c.status === 'CLOSED'
+                    ? 'Đã đóng'
+                    : c.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 4-Step Stepper Card */}
       {order.orderStatus !== 'CANCELLED' && (
@@ -867,13 +930,6 @@ export const OrderDetailPage = () => {
         </div>
       )}
       {/* Customer Support Modal (UC-CUS-04) */}
-      {supportBanner && (
-        <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{supportBanner}</span>
-        </div>
-      )}
-
       <CustomerSupportModal
         key={`${order.orderCode}-${supportSerial}-${supportModalOpen}`}
         open={supportModalOpen}
@@ -883,12 +939,19 @@ export const OrderDetailPage = () => {
         initialRequestType="WARRANTY_REQUEST"
         onSubmitted={(created) => {
           if (created) {
-            setSupportBanner(
-              `Đã gửi yêu cầu ${created.complaintCode} tới chi nhánh phụ trách. Bạn có thể theo dõi phản hồi tại Hồ sơ -> Tab Bảo hành.`
-            );
+            setOrderComplaints((prev) => [created, ...prev]);
+            const msg = `Đã gửi yêu cầu ${created.complaintCode} tới chi nhánh phụ trách!`;
+            setSupportBanner(msg);
+            setToast({
+              type: 'success',
+              title: 'Gửi yêu cầu hỗ trợ thành công',
+              message: msg
+            });
           }
         }}
       />
+
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 };

@@ -137,6 +137,14 @@ export class ComplaintService {
     }
 
     const oldStatus = complaint.status;
+    if (oldStatus === COMPLAINT_STATUS.CLOSED) {
+      throw new AppError(
+        'Phiếu khiếu nại đã ở trạng thái Đã đóng (CLOSED) và không thể chỉnh sửa thêm.',
+        400,
+        'COMPLAINT_ALREADY_CLOSED'
+      );
+    }
+
     complaint.status = payload.status;
     complaint.resolutionNote = payload.resolutionNote;
     complaint.compensationNote = payload.compensationNote || '';
