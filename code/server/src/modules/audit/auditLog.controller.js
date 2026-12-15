@@ -4,7 +4,11 @@ import { sendSuccess } from '../../utils/response.js';
 
 export class AuditLogController {
   static getLogs = catchAsync(async (req, res) => {
-    const result = await AuditLogService.getLogs(req.query);
+    const query = { ...req.query };
+    if (req.scopedBranchId) {
+      query.branchId = req.scopedBranchId;
+    }
+    const result = await AuditLogService.getLogs(query);
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -14,7 +18,8 @@ export class AuditLogController {
   });
 
   static getStats = catchAsync(async (req, res) => {
-    const stats = await AuditLogService.getStats();
+    const scopedBranchId = req.scopedBranchId || req.query.branchId || null;
+    const stats = await AuditLogService.getStats(scopedBranchId);
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -24,7 +29,7 @@ export class AuditLogController {
   });
 
   static getLogById = catchAsync(async (req, res) => {
-    const log = await AuditLogService.getLogById(req.params.id);
+    const log = await AuditLogService.getLogById(req.params.id, req.scopedBranchId || null);
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -35,7 +40,7 @@ export class AuditLogController {
 
   static getEntityTimeline = catchAsync(async (req, res) => {
     const { model, entityId } = req.params;
-    const timeline = await AuditLogService.getEntityTimeline(model, entityId);
+    const timeline = await AuditLogService.getEntityTimeline(model, entityId, req.scopedBranchId || null);
 
     return sendSuccess(res, {
       statusCode: 200,
