@@ -196,7 +196,7 @@ describe('Audit Trail & Activity Tracking Integration Tests', () => {
 
       expect(logRes.status).toBe(200);
       const shiftLogs = logRes.body.data.logs.filter(
-        (l) => String(l.target.entityId) === String(activeShiftId)
+        (l) => l.target.model === 'PosShift' && String(l.target.entityId) === String(activeShiftId)
       );
 
       expect(shiftLogs.length).toBe(3);
@@ -276,6 +276,71 @@ describe('Audit Trail & Activity Tracking Integration Tests', () => {
       expect(timelineRes.status).toBe(200);
       expect(Array.isArray(timelineRes.body.data.timeline)).toBe(true);
       expect(timelineRes.body.data.timeline.length).toBe(2);
+    });
+  });
+
+  describe('6. Wave 4: Phân quyền BRANCH_MANAGER theo chi nhánh, Regex-safe search, log 403 router & actor UserService', () => {
+    it('BRANCH_MANAGER chỉ xem được Audit Log chi nhánh mình, search ký tự regex không lỗi, và router 403 được ghi vết', async () => {
+      const otherBranch = await Branch.create({
+        branchCode: 'BR-OTHER-AUD', name: 'Chi nhánh Khác', address: 'Quận 3',
+        phone: '02838449999', location: { type: 'Point', coordinates: [106.68, 10.78] }
+      });
+      const manager = await User.create({
+        fullName: 'Quản lý Audit', email: 'manager.audit@techone.vn', phone: '0909003003',
+        passwordHash: 'Password123!', role: USER_ROLES.BRANCH_MANAGER, branchId: testBranch._id
+      });
+      const managerToken = generateAccessToken({ id: manager._id.toString(), role: manager.role, branchId: testBranch._id.toString() });
+
+      const [ownLog, otherLog] = await AuditLog.create([
+        { actor: { fullName: 'NV CN1', branchId: testBranch._id }, action: AUDIT_ACTIONS.STOCK_ADJUST, target: { model: 'BranchInventory', code: 'OWN-1' } },
+        { actor: { fullName: 'NV CN2', branchId: otherBranch._id }, action: AUDIT_ACTIONS.STOCK_ADJUST, target: { model: 'BranchInventory', code: 'OTHER-2' } }
+      ]);
+
+      // BRANCH_MANAGER xem danh sách -> chỉ thấy chi nhánh mình kể cả khi cố truyền branchId chi nhánh khác
+      const listRes = await request(app).get('/api/v1/audit-logs')
+        .set('Authorization', `Bearer ${managerToken}`)
+        .query({ branchId: otherBranch._id.toString() });
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data.logs.map((l) => l.target.code)).toEqual(['OWN-1']);
+
+      // Chặn xem chi tiết log chi nhánh khác (403)
+      const crossDetail = await request(app).get(`/api/v1/audit-logs/${otherLog._id}`)
+        .set('Authorization', `Bearer ${managerToken}`);
+      expect(crossDetail.status).toBe(403);
+      const ownDetail = await request(app).get(`/api/v1/audit-logs/${ownLog._id}`)
+        .set('Authorization', `Bearer ${managerToken}`);
+      expect(ownDetail.status).toBe(200);
+
+      // Tìm kiếm chứa ký tự đặc biệt Regex không bị crash 500
+      const regexSearch = await request(app).get('/api/v1/audit-logs')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .query({ search: '[invalid(regex*' });
+      expect(regexSearch.status).toBe(200);
+
+      // Lỗi 403 ở tầng router (STAFF gọi POST /inventory/adjust) vẫn được ghi lại API_MUTATION FAILURE/CRITICAL
+      const deniedMut = await request(app).post('/api/v1/inventory/adjust')
+        .set('Authorization', `Bearer ${staffToken}`)
+        .send({ branchId: testBranch._id.toString(), quantityDelta: 5 });
+      expect(deniedMut.status).toBe(403);
+      const failureLog = await AuditLog.findOne({
+        action: AUDIT_ACTIONS.API_MUTATION,
+        status: 'FAILURE',
+        'actor.userId': staffUser._id
+      }).lean();
+      expect(failureLog).toBeTruthy();
+      expect(failureLog.severity).toBe(AUDIT_SEVERITY.CRITICAL);
+
+      // UserService.toggleUserStatus ghi đúng actor thật (không còn 'Hệ thống / Vãng lai')
+      const toggleRes = await request(app).patch(`/api/v1/users/${staffUser._id}/status`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ isActive: false });
+      expect(toggleRes.status).toBe(200);
+      const toggleLog = await AuditLog.findOne({
+        action: AUDIT_ACTIONS.USER_STATUS_TOGGLE,
+        'target.entityId': staffUser._id
+      }).lean();
+      expect(toggleLog).toBeTruthy();
+      expect(toggleLog.actor.fullName).toBe('Super Admin Audit');
     });
   });
 });
