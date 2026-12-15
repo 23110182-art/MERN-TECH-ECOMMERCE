@@ -43,8 +43,8 @@ export const scopeBranch = (req, res, next) => {
     return next();
   }
 
-  // Branch-level personnel (STAFF, BRANCH_MANAGER)
-  if (role === USER_ROLES.STAFF || role === USER_ROLES.BRANCH_MANAGER) {
+  // Branch-level personnel (STAFF, BRANCH_MANAGER, SHIPPER)
+  if ([USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SHIPPER].includes(role)) {
     if (!branchId) {
       return next(
         new AppError('Tài khoản nhân sự chưa được gắn với chi nhánh nào. Vui lòng liên hệ Quản trị viên.', 403, 'BRANCH_NOT_ASSIGNED')
