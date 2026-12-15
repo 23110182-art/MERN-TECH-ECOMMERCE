@@ -1,6 +1,11 @@
 import axiosClient from '../../../services/axiosClient.js';
 
 export const orderService = {
+  recordCancelledRefund: async (orderId, reference) => {
+    const response = await axiosClient.patch(`/orders/${orderId}/refund-cancelled`, { reference });
+    return response?.data?.order;
+  },
+
   getMyOrders: async (query = {}) => {
     try {
       const queryString = new URLSearchParams(query).toString();

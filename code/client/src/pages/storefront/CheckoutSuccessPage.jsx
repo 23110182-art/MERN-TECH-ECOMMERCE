@@ -52,7 +52,7 @@ export const CheckoutSuccessPage = () => {
   const vnpTransactionNo = searchParams.get('vnp_TransactionNo');
   const vnpBankCode = searchParams.get('vnp_BankCode');
   const isVnpaySuccess = vnpResponseCode === '00';
-  const isVnpayFailed = vnpResponseCode !== null && vnpResponseCode !== '00';
+  const isVnpayFailed = Boolean(searchParams.get('error')) || (vnpResponseCode !== null && vnpResponseCode !== '00');
 
   const formatPrice = (price) => {
     return new Intl.NumberFormat('vi-VN', {
@@ -105,7 +105,7 @@ export const CheckoutSuccessPage = () => {
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-2 max-w-md mx-auto">
             {isVnpayFailed
-              ? 'Giao dịch qua VNPAY chưa hoàn tất. Nhân viên TechOne sẽ liên hệ xác nhận để bạn thanh toán tiền mặt khi nhận hàng (COD).'
+              ? 'Chưa xác nhận được thanh toán VNPay. Hãy tra cứu đơn trước khi thử lại hoặc liên hệ cửa hàng nếu tài khoản đã bị trừ tiền.'
               : 'Đơn hàng của bạn đã được xác nhận và đang được chi nhánh chuẩn bị sản phẩm kèm phiếu bảo hành điện tử.'}
           </p>
         </div>

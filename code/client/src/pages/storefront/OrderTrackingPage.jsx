@@ -6,9 +6,7 @@ import {
   Truck,
   Store,
   MapPin,
-  Clock,
   Phone,
-  CheckCircle2,
   AlertCircle,
   Loader2,
   Calendar,
@@ -27,6 +25,14 @@ const ORDER_STEPS = [
   { key: 'SHIPPING', label: 'Đang vận chuyển', desc: 'Đang giao đến địa chỉ nhận' },
   { key: 'COMPLETED', label: 'Hoàn tất', desc: 'Đã nhận máy & kích hoạt bảo hành' }
 ];
+
+const DELIVERY_LABELS = {
+  ASSIGNED: 'Cửa hàng đã phân công giao hàng',
+  IN_TRANSIT: 'Shipper đang giao hàng',
+  FAILED: 'Chưa giao được. Cửa hàng sẽ cập nhật hướng xử lý.',
+  DELIVERED: 'Đã giao hàng',
+  RETURNED: 'Hàng đã về lại cửa hàng'
+};
 
 export const OrderTrackingPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -110,7 +116,7 @@ export const OrderTrackingPage = () => {
     if (currentStatus === 'CANCELLED') return 'cancelled';
 
     const orderStatusOrder = ['PENDING', 'PROCESSING', 'READY_FOR_SHIPPING', 'SHIPPING', 'COMPLETED'];
-    const currentIndex = orderStatusOrder.indexOf(currentStatus);
+    const currentIndex = orderStatusOrder.indexOf(currentStatus === 'READY_FOR_PICKUP' ? 'READY_FOR_SHIPPING' : currentStatus);
     const stepIndex = orderStatusOrder.indexOf(stepKey);
 
     if (stepIndex < currentIndex) return 'completed';
@@ -119,6 +125,7 @@ export const OrderTrackingPage = () => {
   };
 
   const isClickAndCollect =
+    order?.fulfillmentMethod === 'CLICK_COLLECT' ||
     order?.orderType === 'CLICK_COLLECT' ||
     (typeof order?.customerInfo?.address === 'string' &&
       (order.customerInfo.address.includes('Click & Collect') ||
@@ -245,6 +252,7 @@ export const OrderTrackingPage = () => {
                   {order.orderStatus === 'PENDING' && 'Tiếp nhận đơn'}
                   {order.orderStatus === 'PROCESSING' && 'Đang chuẩn bị hàng'}
                   {order.orderStatus === 'READY_FOR_SHIPPING' && 'Sẵn sàng giao / nhận'}
+                  {order.orderStatus === 'READY_FOR_PICKUP' && 'Sẵn sàng nhận tại cửa hàng'}
                   {order.orderStatus === 'SHIPPING' && 'Đang vận chuyển'}
                   {order.orderStatus === 'COMPLETED' && 'Đã hoàn tất'}
                   {order.orderStatus === 'CANCELLED' && 'Đã hủy đơn'}
@@ -315,6 +323,24 @@ export const OrderTrackingPage = () => {
                 </p>
               </div>
             </div>
+          )}
+
+          {order.delivery && (
+            <section className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-5">
+              <div className="flex items-center gap-2 text-slate-900">
+                <Truck className="h-4 w-4 text-blue-600" />
+                <h3 className="font-bold">Lịch sử giao hàng</h3>
+              </div>
+              <p className="text-sm text-slate-700">Vận đơn <strong className="break-all">{order.delivery.trackingCode}</strong></p>
+              <ol className="space-y-2 border-l-2 border-blue-200 pl-3 text-sm text-slate-700">
+                {[...order.delivery.events].reverse().map((entry, index) => (
+                  <li key={entry.at + index}>
+                    <span>{DELIVERY_LABELS[entry.status] || 'Cửa hàng đang xử lý vận đơn'}</span>
+                    <time dateTime={entry.at} className="block text-xs text-slate-500">{formatDate(entry.at)}</time>
+                  </li>
+                ))}
+              </ol>
+            </section>
           )}
 
           {/* Delivery & Showroom Information Cards */}
