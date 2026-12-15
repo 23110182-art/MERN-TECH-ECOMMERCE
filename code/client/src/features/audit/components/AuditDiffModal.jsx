@@ -1,7 +1,14 @@
-import { useEffect } from 'react';
-import { X, ShieldAlert, ArrowRight, User, Globe, FileText, CheckCircle2, AlertTriangle, AlertOctagon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { X, ShieldAlert, User, Globe, FileText, CheckCircle2, AlertTriangle, AlertOctagon, History } from 'lucide-react';
+import auditLogService from '../services/auditLogService.js';
 
 export const AuditDiffModal = ({ isOpen, onClose, log }) => {
+  const entityKey =
+    isOpen && log?.target?.model && log?.target?.entityId
+      ? `${log.target.model}:${log.target.entityId}`
+      : '';
+  const [timelineState, setTimelineState] = useState({ key: '', items: [] });
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
@@ -12,9 +19,27 @@ export const AuditDiffModal = ({ isOpen, onClose, log }) => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!entityKey) return undefined;
+    let active = true;
+    auditLogService
+      .getEntityTimeline(log.target.model, log.target.entityId)
+      .then((list) => {
+        if (active) {
+          setTimelineState({ key: entityKey, items: Array.isArray(list) ? list : [] });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [entityKey, log?.target?.model, log?.target?.entityId]);
+
+  const timeline = timelineState.key === entityKey ? timelineState.items : [];
+  const timelineLoading = Boolean(entityKey) && timelineState.key !== entityKey;
+
   if (!isOpen || !log) return null;
 
-  const { actor, action, severity, target, changes, context, status, timestamp, errorMessage } = log;
+  const { actor, action, severity, target, changes, context, timestamp, errorMessage } = log;
   const before = changes?.before || null;
   const after = changes?.after || null;
   const diff = changes?.diff || null;
@@ -182,6 +207,59 @@ export const AuditDiffModal = ({ isOpen, onClose, log }) => {
               </div>
             )}
           </div>
+
+          {/* Entity Timeline Section */}
+          {target?.model && target?.entityId && (
+            <div className="space-y-2 pt-2 border-t border-slate-800">
+              <h4 className="text-xs font-bold text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Lịch sử truy vết đối tượng ({target.model} • {timeline.length} sự kiện)</span>
+              </h4>
+              {timelineLoading ? (
+                <div className="p-4 text-center text-slate-500 bg-slate-950 rounded-2xl border border-slate-800">
+                  Đang tải dòng thời gian thực thể…
+                </div>
+              ) : timeline.length === 0 ? (
+                <div className="p-4 text-center text-slate-500 bg-slate-950 rounded-2xl border border-slate-800">
+                  Chưa có thêm sự kiện liên quan.
+                </div>
+              ) : (
+                <ul className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {timeline.map((item) => {
+                    const isCurrent = String(item._id) === String(log._id);
+                    return (
+                      <li
+                        key={item._id}
+                        className={`p-3 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+                          isCurrent
+                            ? 'bg-blue-950/30 border-blue-500/40'
+                            : 'bg-slate-950 border-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-slate-100">{item.action}</span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+                                Đang xem
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-slate-400 mt-0.5 truncate">
+                            {item.actor?.fullName || 'Hệ thống'}
+                            {item.context?.reason ? ` — ${item.context.reason}` : item.context?.notes ? ` — ${item.context.notes}` : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono text-slate-500 shrink-0">
+                          {new Date(item.timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
