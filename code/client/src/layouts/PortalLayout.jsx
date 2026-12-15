@@ -118,6 +118,18 @@ export const PortalLayout = () => {
 
   const operationsLinks = [
     {
+      to: '/portal/delivery',
+      label: 'Giao hàng và COD',
+      icon: Truck,
+      roles: ['SHIPPER', 'STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
+    },
+    {
+      to: '/portal/cashflow',
+      label: 'Dòng tiền chi nhánh',
+      icon: Coins,
+      roles: ['BRANCH_MANAGER']
+    },
+    {
       to: '/portal/pos',
       label: 'Web POS Thu Ngân',
       badge: 'F9',
@@ -286,19 +298,21 @@ export const PortalLayout = () => {
       label: 'Nhật Ký & Kiểm Toán',
       badge: '5W1H',
       icon: ShieldAlert,
-      roles: ['SUPER_ADMIN']
+      roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     }
   ].filter((item) => item.roles.includes(userRole));
 
   const superAdminExecutiveLinks = [
     { to: '/portal/hq/command-center', label: 'Trung Tâm Điều Hành HQ', badge: 'Red Alert', icon: BellRing },
     { to: '/portal/hq/finance', label: 'Tài Chính & P&L Chuỗi', badge: 'P&L / HH', icon: Coins },
+    { to: '/portal/cashflow', label: 'Dòng tiền chi nhánh', icon: Coins },
     { to: '/portal/admin/analytics', label: 'Báo Cáo Doanh Thu', badge: 'BI & Forecast', icon: BarChart3 },
     { to: '/portal/settlements', label: 'Đối Soát & Bù Trừ Chuỗi', badge: 'Clearing', icon: CreditCard },
     { to: '/portal/admin/audit-logs', label: 'Nhật Ký & Kiểm Toán', badge: '5W1H', icon: ShieldAlert }
   ];
 
   const superAdminSupplyLinks = [
+    { to: '/portal/delivery', label: 'Giao hàng và COD', icon: Truck },
     { to: '/portal/hq/procurement', label: 'Kho Tổng & NCC', badge: 'PO / Công nợ', icon: Truck },
     { to: '/portal/hq/supply-chain', label: 'Chuỗi Cung Ứng Min/Max', badge: 'Auto / 30d', icon: ArrowLeftRight },
     { to: '/portal/branch/transfers', label: 'Điều Chuyển Kho', badge: 'P-20', icon: ArrowLeftRight },
@@ -306,6 +320,8 @@ export const PortalLayout = () => {
   ];
 
   const superAdminMasterLinks = [
+    { to: '/portal/admin/promotions', label: 'Mã giảm giá và khuyến mãi', icon: Coins },
+    { to: '/portal/admin/loyalty', label: 'Tích điểm và phần thưởng', icon: ShieldCheck },
     { to: '/portal/admin/products', label: 'Quản Trị Sản Phẩm', badge: 'Dynamic', icon: Box },
     { to: '/portal/admin/branches-rbac', label: 'Chi Nhánh & RBAC', badge: 'Hệ thống', icon: Store },
     { to: '/portal/admin/import-serials', label: 'Nạp Tồn Đầu Kỳ (Excel)', badge: 'Day-0', icon: Barcode }
@@ -535,7 +551,7 @@ export const PortalLayout = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          {userRole !== 'SHIPPER' && <div className="flex items-center gap-3">
             <NavLink
               to="/portal/pos"
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-600/20"
@@ -545,7 +561,7 @@ export const PortalLayout = () => {
             </NavLink>
             <ApprovalAlertBell />
             <OrderAlertBell compact />
-          </div>
+          </div>}
         </header>
 
         {/* Content Outlet */}
