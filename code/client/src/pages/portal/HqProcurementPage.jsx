@@ -355,7 +355,7 @@ export const HqProcurementPage = () => {
   const filteredVendors = useMemo(() => {
     const q = vendorSearch.trim().toLowerCase();
     return vendors.filter((v) => {
-      if (vendorDebtOnly && Number(v.currentDebt || 0) <= 0) return false;
+      if (vendorDebtOnly && Number(v.outstandingDebt || 0) <= 0) return false;
       if (!q) return true;
       return (
         v.vendorCode?.toLowerCase().includes(q) ||

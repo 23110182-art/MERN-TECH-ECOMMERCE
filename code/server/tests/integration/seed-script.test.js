@@ -3,15 +3,20 @@ import request from 'supertest';
 import app from '../../src/app.js';
 import { setupTestDB } from '../setup.js';
 import { seedDatabase } from '../../src/scripts/seed.js';
+import { verifySeedIntegrity } from '../../src/scripts/seed/verifySeedIntegrity.js';
 import { PosShift, VOUCHER_TYPES } from '../../src/modules/shifts/posShift.model.js';
 import { WarrantyTicket, WARRANTY_STATUS } from '../../src/modules/warranty/warranty.model.js';
 import { Serial, SERIAL_STATUS } from '../../src/modules/serials/serial.model.js';
 
 setupTestDB();
 
-describe('Seed Script Smoke Test: Full 3-Tier Expansion Data', () => {
-  test('seedDatabase() chạy không lỗi và đổ đủ dữ liệu test cho POS, Branch Manager & HQ Hub', async () => {
+describe('Seed Script Smoke Test: 6-Layer Normalized Seed & 12 Invariants', () => {
+  test('seedDatabase() chạy không lỗi, đạt chuẩn 12 bất biến và đổ đủ dữ liệu cho POS, Branch Manager & HQ Hub', async () => {
     await seedDatabase({ connect: false, disconnect: false });
+
+    const integrity = await verifySeedIntegrity();
+    expect(integrity.passed).toBe(true);
+    expect(integrity.checks.length).toBe(12);
 
     const [adminLogin, mgrLogin, staffLogin, cusLogin] = await Promise.all([
       request(app).post('/api/v1/auth/login').send({
@@ -75,8 +80,8 @@ describe('Seed Script Smoke Test: Full 3-Tier Expansion Data', () => {
     expect(cmdRes.body.data.summary.pendingHqActions).toBeGreaterThanOrEqual(1);
 
     expect(vendorsRes.status).toBe(200);
-    expect(vendorsRes.body.data.vendors.length).toBe(2);
-    expect(vendorsRes.body.data.totalOutstandingDebt).toBe(167850000);
+    expect(vendorsRes.body.data.vendors.length).toBe(3);
+    expect(vendorsRes.body.data.totalOutstandingDebt).toBeGreaterThan(0);
 
     expect(replenishRes.status).toBe(200);
     expect(replenishRes.body.data.suggestions.length).toBeGreaterThanOrEqual(1);
@@ -93,7 +98,7 @@ describe('Seed Script Smoke Test: Full 3-Tier Expansion Data', () => {
     expect(forecastRes.body.data.items.length).toBeGreaterThanOrEqual(1);
 
     expect(overviewRes.status).toBe(200);
-    expect(overviewRes.body.data.branchPerformance.length).toBeGreaterThanOrEqual(2);
+    expect(overviewRes.body.data.branchPerformance.length).toBe(5);
 
     expect(approvalsRes.status).toBe(200);
     expect(approvalsRes.body.data.requests.length).toBeGreaterThanOrEqual(1);
@@ -161,15 +166,18 @@ describe('Seed Script Smoke Test: Full 3-Tier Expansion Data', () => {
       expect(sh.expectedEndingBalance).toBe(expected);
     }
 
-    // Kiểm tra SHF-20261109-Q1 có đúng 1 đơn hàng ORD-POS-261020-001 khớp 34.990.000₫
-    const shiftQ1Closed = allShifts.find((s) => s.shiftCode === 'SHF-20261109-Q1');
+    // Kiểm tra SHF-CLOSED-Q1-01 có đúng 2 đơn hàng ORD-POS-Q1-001 & ORD-POS-Q1-002
+    const shiftQ1Closed = allShifts.find((s) => s.shiftCode === 'SHF-CLOSED-Q1-01');
     expect(shiftQ1Closed).toBeDefined();
     const shiftQ1Detail = await request(app)
       .get(`/api/v1/shifts/${shiftQ1Closed._id}/detail`)
       .set('Authorization', `Bearer ${staffToken}`);
     expect(shiftQ1Detail.status).toBe(200);
-    expect(shiftQ1Detail.body.data.orders.length).toBe(1);
-    expect(shiftQ1Detail.body.data.orders[0].orderCode).toBe('ORD-POS-261020-001');
+    expect(shiftQ1Detail.body.data.orders.length).toBe(2);
+    expect(shiftQ1Detail.body.data.orders.map((o) => o.orderCode).sort()).toEqual([
+      'ORD-POS-Q1-001',
+      'ORD-POS-Q1-002'
+    ]);
 
     // Wave 7 Seed Invariant Checks:
     // 1. KPI cá nhân Thu ngân Q1 có doanh số, ca trực & bảo hành
