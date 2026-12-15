@@ -17,13 +17,13 @@ import {
 } from '../approvals/approval.model.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
+import { getLineRefund } from '../orders/orderPricing.js';
 import { AppError } from '../../utils/appError.js';
 
+// Chỉ hạch toán doanh thu P&L thực nhận từ đơn đã hoàn tất (không ghi nhận đơn đang xử lý/chờ giao)
 const PNL_ORDER_STATUSES = [
   ORDER_STATUS.COMPLETED,
-  ORDER_STATUS.PARTIALLY_RETURNED,
-  ORDER_STATUS.PROCESSING,
-  ORDER_STATUS.READY_FOR_SHIPPING
+  ORDER_STATUS.PARTIALLY_RETURNED
 ];
 
 export class HqFinanceService {
@@ -320,7 +320,7 @@ export class HqFinanceService {
     return rule;
   }
 
-  static computeItemCommission(item, productCategoryId, rulesByCategory, defaultRule) {
+  static computeItemCommission(order, item, productCategoryId, rulesByCategory, defaultRule) {
     const keptQty = Math.max(0, Number(item.quantity || 0) - Number(item.returnedQuantity || 0));
     if (keptQty <= 0) return 0;
 
@@ -331,7 +331,7 @@ export class HqFinanceService {
     if (rule.ruleType === COMMISSION_RULE_TYPES.FIXED_PER_UNIT) {
       return keptQty * Number(rule.value || 0);
     }
-    const keptRevenue = keptQty * Number(item.unitPrice || 0);
+    const keptRevenue = getLineRefund(order, item, keptQty, item.returnedQuantity || 0);
     return Math.round((keptRevenue * Number(rule.value || 0)) / 100);
   }
 
@@ -347,7 +347,7 @@ export class HqFinanceService {
     }
 
     const [orders, activeRules] = await Promise.all([
-      Order.find(orderFilter).select('branchId staffId items').lean(),
+      Order.find(orderFilter).select('branchId staffId discountAmount promotion items').lean(),
       CommissionRule.find({ isActive: true }).sort({ updatedAt: -1 }).lean()
     ]);
 
@@ -371,7 +371,7 @@ export class HqFinanceService {
         ? Product.find({ _id: { $in: productIds } }).select('categoryId').lean()
         : [],
       staffIds.length
-        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId').lean()
+        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId role').lean()
         : [],
       Branch.find().select('branchCode name').lean()
     ]);
@@ -385,20 +385,25 @@ export class HqFinanceService {
     let totalCommission = 0;
 
     for (const ord of orders) {
+      const sKey = String(ord.staffId);
+      const staffUser = staffMap.get(sKey);
+      // Không tính hoa hồng bán hàng cho tài khoản SHIPPER
+      if (staffUser?.role === USER_ROLES.SHIPPER) continue;
+
       let ordCommission = 0;
       let ordNetRev = 0;
       for (const it of ord.items || []) {
         const keptQty = Math.max(0, Number(it.quantity || 0) - Number(it.returnedQuantity || 0));
-        ordNetRev += keptQty * Number(it.unitPrice || 0);
+        if (keptQty <= 0) continue;
+        ordNetRev += getLineRefund(ord, it, keptQty, it.returnedQuantity || 0);
         const catId = prodCatMap.get(String(it.productId));
-        ordCommission += this.computeItemCommission(it, catId, rulesByCategory, defaultRule);
+        ordCommission += this.computeItemCommission(ord, it, catId, rulesByCategory, defaultRule);
       }
       totalCommission += ordCommission;
 
-      const sKey = String(ord.staffId);
       const staffRec = byStaff.get(sKey) || {
         staffId: ord.staffId,
-        fullName: staffMap.get(sKey)?.fullName || 'Nhân viên POS',
+        fullName: staffUser?.fullName || 'Nhân viên POS',
         branchCode: branchMap.get(String(ord.branchId))?.branchCode || '',
         ordersCount: 0,
         netRevenue: 0,

@@ -142,62 +142,73 @@ export class PosShiftService {
   }
 
   /**
-   * Tự động ghi nhận giao dịch tiền mặt vào ca đang mở (dùng nội bộ khi tạo đơn POS)
+   * Tìm ID ca POS đang mở phù hợp cho thu ngân (tránh ghi nhầm sang ca của thu ngân khác khi chi nhánh có nhiều ca mở đồng thời)
    */
-  static async recordCashSale(branchId, cashierId, amount) {
-    if (!amount || amount <= 0) return null;
-
-    // Tìm ca đang mở của cashier
-    let shift = await PosShift.findOne({
-      cashierId,
-      status: SHIFT_STATUS.OPEN
-    });
-
-    // Nếu không tìm thấy ca theo cashier, tìm ca mở bất kỳ tại chi nhánh
-    if (!shift && branchId) {
-      shift = await PosShift.findOne({
-        branchId,
+  static async resolveOpenShiftId(branchId, cashierId) {
+    if (cashierId) {
+      const ownShift = await PosShift.findOne({
+        cashierId,
         status: SHIFT_STATUS.OPEN
-      }).sort({ createdAt: -1 });
+      }).select('_id').lean();
+      if (ownShift) return ownShift._id;
     }
 
-    if (!shift) return null;
+    if (branchId) {
+      const openBranchShifts = await PosShift.find({
+        branchId,
+        status: SHIFT_STATUS.OPEN
+      }).select('_id').limit(2).lean();
+      if (openBranchShifts.length === 1) {
+        return openBranchShifts[0]._id;
+      }
+    }
 
-    shift.cashSales = (shift.cashSales || 0) + Number(amount);
-    shift.totalOrdersCount = (shift.totalOrdersCount || 0) + 1;
-    PosShiftService.recalculateExpectedBalance(shift);
-
-    await shift.save();
-
-    return shift;
+    return null;
   }
 
   /**
-   * Tự động ghi nhận hoàn tiền mặt trả hàng vào ca đang mở (dùng nội bộ khi xử lý Return/Refund)
+   * Tự động ghi nhận giao dịch tiền mặt vào ca đang mở (atomic $inc tránh race condition khi nhiều đơn thanh toán đồng thời)
+   */
+  static async recordCashSale(branchId, cashierId, amount) {
+    const amt = Number(amount);
+    if (!Number.isFinite(amt) || amt <= 0) return null;
+
+    const shiftId = await PosShiftService.resolveOpenShiftId(branchId, cashierId);
+    if (!shiftId) return null;
+
+    return PosShift.findOneAndUpdate(
+      { _id: shiftId, status: SHIFT_STATUS.OPEN },
+      {
+        $inc: {
+          cashSales: amt,
+          totalOrdersCount: 1,
+          expectedEndingBalance: amt
+        }
+      },
+      { new: true }
+    );
+  }
+
+  /**
+   * Tự động ghi nhận hoàn tiền mặt trả hàng vào ca đang mở (atomic $inc tránh race condition)
    */
   static async recordCashRefund(branchId, cashierId, amount) {
-    if (!amount || amount <= 0) return null;
+    const amt = Number(amount);
+    if (!Number.isFinite(amt) || amt <= 0) return null;
 
-    let shift = await PosShift.findOne({
-      cashierId,
-      status: SHIFT_STATUS.OPEN
-    });
+    const shiftId = await PosShiftService.resolveOpenShiftId(branchId, cashierId);
+    if (!shiftId) return null;
 
-    if (!shift && branchId) {
-      shift = await PosShift.findOne({
-        branchId,
-        status: SHIFT_STATUS.OPEN
-      }).sort({ createdAt: -1 });
-    }
-
-    if (!shift) return null;
-
-    shift.cashRefunds = (shift.cashRefunds || 0) + Number(amount);
-    PosShiftService.recalculateExpectedBalance(shift);
-
-    await shift.save();
-
-    return shift;
+    return PosShift.findOneAndUpdate(
+      { _id: shiftId, status: SHIFT_STATUS.OPEN },
+      {
+        $inc: {
+          cashRefunds: amt,
+          expectedEndingBalance: -amt
+        }
+      },
+      { new: true }
+    );
   }
 
   /**
@@ -558,13 +569,17 @@ export class PosShiftService {
       throw new AppError('Bạn không có quyền xem ca của chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
     }
 
+    const openedAt = new Date(shift.openedAt);
     const endWindow = shift.closedAt ? new Date(shift.closedAt) : new Date();
     const orders = await Order.find({
       branchId: shiftBranchId,
       staffId: shiftCashierId,
-      createdAt: { $gte: new Date(shift.openedAt), $lte: endWindow }
+      $or: [
+        { createdAt: { $gte: openedAt, $lte: endWindow } },
+        { completedAt: { $gte: openedAt, $lte: endWindow } }
+      ]
     })
-      .select('orderCode orderType fulfillmentMethod orderStatus paymentMethod paymentStatus totalAmount refundedAmount customerInfo items createdAt')
+      .select('orderCode orderType fulfillmentMethod orderStatus paymentMethod paymentStatus totalAmount refundedAmount customerInfo items createdAt completedAt')
       .sort({ createdAt: -1 })
       .lean();
 
