@@ -87,8 +87,9 @@ export const WarrantyCheckPage = () => {
             'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?auto=format&fit=crop&w=600&q=80',
           branchPurchased: serialMeta?.branchPurchased || ticket.branchId?.name || 'TechOne Store',
           customer: ticket.customerInfo || serialMeta?.customer || {},
-          saleDate: serialMeta?.saleDate || ticket.createdAt,
-          warrantyEndDate: serialMeta?.warrantyEndDate || ticket.estimatedReturnDate || ticket.createdAt,
+          saleDate: serialMeta?.soldAt || serialMeta?.saleDate || ticket.createdAt,
+          warrantyEndDate:
+            serialMeta?.warrantyExpiresAt || serialMeta?.warrantyEndDate || ticket.estimatedReturnDate || ticket.createdAt,
           daysRemaining: serialMeta?.daysRemaining ?? 0,
           statusLabel: `PHIẾU RMA: ${ticket.status}`,
           history: [
