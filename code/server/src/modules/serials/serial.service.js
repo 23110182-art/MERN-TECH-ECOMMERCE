@@ -226,7 +226,6 @@ export class SerialService {
       branchName: t.branchId?.name || '',
       issueDescription: t.issueDescription,
       appearanceCondition: t.appearanceCondition,
-      devicePassword: t.devicePassword,
       powerStatus: t.powerStatus,
       accessories: t.accessories,
       estimatedReturnDate: t.estimatedReturnDate,
