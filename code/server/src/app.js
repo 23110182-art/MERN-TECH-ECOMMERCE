@@ -31,6 +31,7 @@ import procurementRoutes from './modules/procurement/procurement.routes.js';
 import financeRoutes from './modules/finance/finance.routes.js';
 import cartRoutes from './modules/cart/cart.routes.js';
 import reviewRoutes from './modules/reviews/review.routes.js';
+import { auditMutation } from './modules/audit/auditMutation.middleware.js';
 
 const app = express();
 
@@ -75,6 +76,7 @@ app.get(`${env.API_PREFIX}/health`, (req, res) => {
 });
 
 // Mount Module Routes
+app.use(env.API_PREFIX, auditMutation);
 app.use(`${env.API_PREFIX}/auth`, authRoutes);
 app.use(`${env.API_PREFIX}/branches`, branchRoutes);
 app.use(`${env.API_PREFIX}/categories`, categoryRoutes);
