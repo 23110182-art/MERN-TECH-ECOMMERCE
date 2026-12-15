@@ -546,10 +546,13 @@ export class OrderService {
           recipientEmail = cus?.email || '';
         }
         if (recipientEmail) {
+          const resolvedBranch = resolvedBranchId
+            ? await Branch.findById(resolvedBranchId).select('name address').lean()
+            : null;
           await sendOrderConfirmationEmail({
             to: recipientEmail,
             order,
-            branch: selectedBranch
+            branch: resolvedBranch
           });
         }
       } catch {

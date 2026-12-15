@@ -105,7 +105,7 @@ export async function seedDatabase({ connect = true, disconnect = true } = {}) {
   ]);
 
   // Pipeline 6 tầng dữ liệu chuẩn hóa (Master -> Supply Chain -> Sales & Cash -> Ops/Finance/HR -> Aftersales/Audit -> Verify)
-  const { branches, users, categories, products, skuIndex, vendors } = await seedMasterData();
+  const { branches, users, products, skuIndex, vendors } = await seedMasterData();
   const { purchaseOrders, transfers } = await seedSupplyChain({ branches, users, skuIndex, vendors });
   const { shifts, orders, settlements, openShiftQ1 } = await seedSalesAndCash({
     branches,

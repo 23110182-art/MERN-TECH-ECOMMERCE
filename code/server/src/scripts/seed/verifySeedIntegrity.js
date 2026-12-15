@@ -95,7 +95,6 @@ export async function verifySeedIntegrity() {
   const userIds = new Set(users.map((u) => String(u._id)));
   const productMap = new Map(products.map((p) => [String(p._id), p]));
   const serialByNumber = new Map(serials.map((s) => [s.serialNumber, s]));
-  const serialById = new Map(serials.map((s) => [String(s._id), s]));
   const orderById = new Map(orders.map((o) => [String(o._id), o]));
 
   // INV-01: BranchInventory non-negative & quantity >= reservedQuantity
