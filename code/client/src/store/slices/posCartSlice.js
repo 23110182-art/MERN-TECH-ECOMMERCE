@@ -104,6 +104,8 @@ export const posCartSlice = createSlice({
         fulfillmentMethod: order.fulfillmentMethod || 'CLICK_COLLECT',
         prepaidAmount,
         originalPaymentMethod: order.paymentMethod || 'CASH',
+        discount: Math.max(0, Number(order.discountAmount || 0)),
+        hasOrderPromotion: Boolean(order.promotion?.promotionId || order.promotion?.name),
         items: normalizedItems,
         customerInfo: {
           fullName: order.customerInfo?.fullName || '',
@@ -139,11 +141,26 @@ export const posCartSlice = createSlice({
       }
 
       const tabId = `exchange-${order._id}`;
-      const returnItems = (order.items || [])
+      const orderItems = order.items || [];
+      const lineGross = (line) => Number(line.unitPrice || 0) * Number(line.quantity || 1);
+      const grossOrder = orderItems.reduce((sum, line) => sum + lineGross(line), 0);
+      const manualDiscount = Math.max(0, Number(order.discountAmount || 0) - Number(order.promotion?.amount || 0));
+      let precedingGross = 0;
+
+      const returnItems = orderItems
         .map((it) => {
           const totalQty = Number(it.quantity || 1);
           const alreadyReturned = Number(it.returnedQuantity || 0);
           const maxReturnQty = Math.max(0, totalQty - alreadyReturned);
+          const gross = lineGross(it);
+          const allocatedManual = grossOrder
+            ? Math.round(manualDiscount * (precedingGross + gross) / grossOrder) -
+              Math.round(manualDiscount * precedingGross / grossOrder)
+            : 0;
+          precedingGross += gross;
+          const lineDiscount = Number(it.promotionDiscountAmount || 0) + allocatedManual;
+          const netLineTotal = Math.max(0, gross - lineDiscount);
+
           const returnedSerialSet = new Set(
             (it.returnedSerials || []).map((s) => String(s).trim().toUpperCase())
           );
@@ -158,6 +175,9 @@ export const posCartSlice = createSlice({
             productName: it.productName || 'Sản phẩm',
             sku: it.sku || '',
             unitPrice: Number(it.unitPrice || 0),
+            originalQty: totalQty,
+            alreadyReturned,
+            netLineTotal,
             maxReturnQty,
             returnQty: 0,
             condition: 'GOOD',
@@ -167,11 +187,17 @@ export const posCartSlice = createSlice({
         })
         .filter((it) => it.maxReturnQty > 0);
 
+      const maxRemainingRefundable = Math.max(
+        0,
+        Number(order.totalAmount || 0) - Number(order.refundedAmount || 0)
+      );
+
       const newOrder = createEmptyOrder(tabId, `Đổi/Trả • ${order.orderCode}`, {
         tabMode: 'EXCHANGE_RETURN',
         sourceOrderId: order._id,
         fulfillmentMethod: order.fulfillmentMethod || null,
         prepaidAmount: 0,
+        maxRemainingRefundable,
         originalPaymentMethod: order.paymentMethod || 'CASH',
         returnItems,
         items: [],
@@ -470,16 +496,26 @@ export const selectPosCart = createSelector([(state) => state.posCart], (posCart
 });
 
 export const selectPosCartTotals = createSelector([selectPosCart], (posCart) => {
-  const { items = [], returnItems = [], discount = 0, customerPaid = 0, prepaidAmount = 0 } = posCart;
+  const { items = [], returnItems = [], discount = 0, customerPaid = 0, prepaidAmount = 0, maxRemainingRefundable } = posCart;
   const subtotal = items.reduce((sum, item) => sum + (item.price || 0) * (item.quantity || 1), 0);
   const effectiveDiscount = Math.min(subtotal, Math.max(0, discount || 0));
   const tax = 0;
   const total = Math.max(0, subtotal - effectiveDiscount);
   const prepaid = Math.max(0, Number(prepaidAmount || 0));
-  const returnCredit = (returnItems || []).reduce(
-    (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.returnQty || 0),
-    0
-  );
+  const rawReturnCredit = (returnItems || []).reduce((sum, it) => {
+    const qty = Number(it.returnQty || 0);
+    if (qty <= 0) return sum;
+    if (it.netLineTotal != null && it.originalQty > 0) {
+      const prev = Number(it.alreadyReturned || 0);
+      const lineRefund =
+        Math.round((it.netLineTotal * (prev + qty)) / it.originalQty) -
+        Math.round((it.netLineTotal * prev) / it.originalQty);
+      return sum + Math.max(0, lineRefund);
+    }
+    return sum + Number(it.unitPrice || 0) * qty;
+  }, 0);
+  const returnCredit =
+    maxRemainingRefundable != null ? Math.min(rawReturnCredit, maxRemainingRefundable) : rawReturnCredit;
   const amountDue = total - prepaid - returnCredit;
   const change = customerPaid > 0 && amountDue > 0 ? customerPaid - amountDue : 0;
 

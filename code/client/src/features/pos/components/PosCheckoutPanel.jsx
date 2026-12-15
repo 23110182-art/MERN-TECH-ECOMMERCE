@@ -21,6 +21,7 @@ export const PosCheckoutPanel = ({
   onUpdateCustomer,
   subtotal = 0,
   discount = 0,
+  isDiscountLocked = false,
   tax = 0,
   total = 0,
   prepaidAmount = 0,
@@ -42,7 +43,8 @@ export const PosCheckoutPanel = ({
   currentShift = null,
   onOpenShiftModal,
   customerInputRef,
-  discountInputRef
+  discountInputRef,
+  promotionField
 }) => {
   const [showCustomerModal, setShowCustomerModal] = useState(false);
   const [isQrZoomed, setIsQrZoomed] = useState(false);
@@ -200,17 +202,20 @@ export const PosCheckoutPanel = ({
                 min="0"
                 max={subtotal}
                 step="10000"
+                disabled={isDiscountLocked}
                 value={discount}
                 onChange={(e) => {
                   const val = Math.max(0, parseInt(e.target.value, 10) || 0);
                   onUpdateDiscount(subtotal > 0 ? Math.min(subtotal, val) : val);
                 }}
-                className="w-24 text-right bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-rose-400 font-mono focus:outline-none focus:border-blue-500"
+                className="w-24 text-right bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 text-xs text-rose-400 font-mono focus:outline-none focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed"
               />
               <kbd className="text-[9px] text-slate-500 bg-slate-800 px-1 py-0.5 rounded border border-slate-700">F8</kbd>
             </div>
           </div>
-          <p className="text-[10px] text-slate-500 text-right -mt-1">Thu ngân giảm tối đa 5% / 500k</p>
+          <p className="text-[10px] text-slate-500 text-right -mt-1">
+            {isDiscountLocked ? 'Chiết khấu đã khóa theo đơn gốc' : 'Thu ngân giảm tối đa 5% / 500k'}
+          </p>
 
           <div className="flex justify-between text-slate-400">
             <span>Thuế VAT (Đã bao gồm)</span>
@@ -262,6 +267,8 @@ export const PosCheckoutPanel = ({
             </div>
           )}
         </div>
+
+        {promotionField}
 
         {/* Payment Method Selector */}
         <div>

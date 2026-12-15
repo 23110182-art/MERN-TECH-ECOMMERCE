@@ -403,40 +403,20 @@ export const BranchOrdersPage = () => {
     }
   };
 
-  const handleCompleteOrder = async (order) => {
-    if (!order) return;
-    const isUnpaid = order.paymentStatus !== 'PAID';
-    const confirmMsg = isUnpaid
-      ? `Đơn hàng ${order.orderCode} chưa thanh toán (${formatVND(order.totalAmount)}).\n\nBạn xác nhận ĐÃ THU ĐỦ TIỀN mặt/chuyển khoản từ khách hàng và BÀN GIAO MÁY thành công?\n\nHệ thống sẽ:\n- Cập nhật trạng thái Đã Thanh Toán (PAID)\n- Hoàn tất đơn hàng (COMPLETED)\n- Kích hoạt bảo hành điện tử chính hãng cho toàn bộ mã Serial.`
-      : `Xác nhận khách hàng đã nhận máy cho đơn hàng ${order.orderCode}?\n\nHệ thống sẽ hoàn tất đơn hàng và kích hoạt bảo hành điện tử chính hãng ngay lập tức.`;
-
-    if (!window.confirm(confirmMsg)) return;
-
+  const handleRecordCancelledRefund = async (order) => {
+    const reference = window.prompt(`Chỉ xác nhận sau khi đã hoàn ${formatVND(order.totalAmount)} cho khách. Nhập mã chứng từ hoàn tiền:`)?.trim();
+    if (!reference) return;
     setActionLoading(true);
     try {
-      const updated = await orderService.completeOrder(order._id);
-      const patchData = {
-        orderStatus: 'COMPLETED',
-        paymentStatus: 'PAID',
-        completedAt: new Date().toISOString(),
-        staffId: authUser ? { _id: authUser._id, fullName: authUser.fullName, email: authUser.email } : order.staffId,
-        ...(updated && typeof updated === 'object' ? updated : {})
-      };
-
+      const updated = await orderService.recordCancelledRefund(order._id, reference);
       setOrders((prev) =>
-        prev.map((o) => (String(o._id) === String(order._id) ? { ...o, ...patchData } : o))
+        prev.map((entry) => String(entry._id) === String(order._id)
+          ? { ...entry, paymentStatus: updated.paymentStatus, refundedAmount: updated.refundedAmount }
+          : entry)
       );
-      showToast(
-        'success',
-        'Bàn giao máy thành công',
-        `Đơn hàng ${order.orderCode} đã hoàn tất và kích hoạt bảo hành điện tử chính hãng!`
-      );
+      showToast('success', 'Đã ghi nhận hoàn tiền', order.orderCode);
     } catch (err) {
-      const errMsg =
-        err?.response?.data?.error?.message ||
-        err?.message ||
-        'Không thể hoàn tất đơn hàng. Vui lòng thử lại.';
-      showToast('error', 'Lỗi bàn giao đơn hàng', errMsg);
+      showToast('error', 'Chưa ghi nhận được hoàn tiền', err.message);
     } finally {
       setActionLoading(false);
     }
@@ -586,7 +566,7 @@ export const BranchOrdersPage = () => {
         oldProductSkuId: oldItemToExchange.productSkuId?._id || oldItemToExchange.productSkuId,
         newProductSkuId: targetInventoryItem.productSkuId?._id || targetInventoryItem.productSkuId,
         newSerialNumber: exchangeSerialNumber.trim() || undefined,
-        paymentMethod: priceComparison?.diff > 0 ? exchangePaymentMethod : 'NONE',
+        paymentMethod: priceComparison?.diff !== 0 ? (exchangePaymentMethod || 'CASH') : 'NONE',
         note: exchangeNote.trim() || 'Đổi SKU theo yêu cầu của khách tại quầy'
       };
 
@@ -1097,13 +1077,12 @@ export const BranchOrdersPage = () => {
                             canComplete && (
                               <button
                                 type="button"
-                                onClick={() => handleCompleteOrder(order)}
-                                disabled={actionLoading}
-                                title="Xác nhận giao xong & Hoàn tất đơn"
+                                onClick={() => navigate('/portal/delivery')}
+                                title="Mở phân hệ giao hàng và COD"
                                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white px-2.5 py-1.5 text-xs font-semibold text-emerald-400 transition-colors disabled:opacity-50"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Hoàn tất
+                                <Truck className="h-3.5 w-3.5" />
+                                Mở giao hàng
                               </button>
                             )}
                           <button
@@ -1343,12 +1322,11 @@ export const BranchOrdersPage = () => {
                                 canComplete && (
                                   <button
                                     type="button"
-                                    onClick={() => handleCompleteOrder(order)}
-                                    disabled={actionLoading}
+                                    onClick={() => navigate('/portal/delivery')}
                                     className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-emerald-900/30 transition-all disabled:opacity-50"
                                   >
-                                    <CheckCircle2 className="h-4 w-4" />
-                                    Xác nhận giao xong
+                                    <Truck className="h-4 w-4" />
+                                    Mở giao hàng và COD
                                   </button>
                                 )}
 
@@ -1412,6 +1390,16 @@ export const BranchOrdersPage = () => {
                                 >
                                   <XCircle className="h-4 w-4 text-rose-400" />
                                   Hủy đơn &amp; Hoàn kho
+                                </button>
+                              )}
+                              {isManager && order.orderType === 'B2C_ONLINE' && order.orderStatus === 'CANCELLED' &&
+                                order.paymentStatus === 'PAID' && order.paymentMethod !== 'CASH' && order.totalAmount > 0 && (
+                                <button type="button"
+                                  onClick={() => handleRecordCancelledRefund(order)}
+                                  disabled={actionLoading}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 px-3.5 py-2 text-xs font-semibold text-amber-300 disabled:opacity-50">
+                                  <RotateCcw className="h-4 w-4" />
+                                  Ghi nhận đã hoàn tiền
                                 </button>
                               )}
                             </div>

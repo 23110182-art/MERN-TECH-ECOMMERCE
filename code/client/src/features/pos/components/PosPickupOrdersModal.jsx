@@ -160,15 +160,17 @@ export const PosPickupOrdersModal = ({
           ) : (
             filteredOrders.map((ord) => {
               const items = Array.isArray(ord.items) ? ord.items : [];
+              const waitsForVnpay = ord.paymentMethod === 'VNPAY' && ord.paymentStatus !== 'PAID';
               return (
                 <button
                   key={ord._id}
                   type="button"
+                  disabled={waitsForVnpay}
                   onClick={() => {
                     onSelectOrderToTab?.(ord);
                     onClose();
                   }}
-                  className="w-full text-left p-3.5 rounded-2xl border border-slate-800 bg-slate-950 hover:border-cyan-500 hover:bg-slate-800/60 transition-all cursor-pointer flex items-center justify-between gap-4"
+                  className="flex w-full items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-950 p-3.5 text-left enabled:cursor-pointer enabled:hover:border-cyan-500 disabled:opacity-70"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -180,7 +182,7 @@ export const PosPickupOrdersModal = ({
                             : 'bg-amber-500/20 text-amber-300'
                         }`}
                       >
-                        {ord.paymentStatus === 'PAID' ? 'Đã trả Online (PAID)' : 'Thu tại quầy'}
+                        {ord.paymentStatus === 'PAID' ? 'Đã thanh toán' : waitsForVnpay ? 'Chờ xác nhận VNPay' : 'Thu tại quầy'}
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-800 text-slate-300">
                         {STATUS_LABEL[ord.orderStatus] || ord.orderStatus}
@@ -198,8 +200,8 @@ export const PosPickupOrdersModal = ({
                   <div className="text-right shrink-0 space-y-1">
                     <div className="font-mono font-black text-sm text-blue-400">{formatVnd(ord.totalAmount)}</div>
                     <div className="inline-flex items-center gap-1 text-[11px] font-bold text-cyan-400">
-                      <span>Mở lên POS</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span>{waitsForVnpay ? 'Chưa thể bàn giao' : 'Mở lên POS'}</span>
+                      {!waitsForVnpay && <ArrowRight className="w-3.5 h-3.5" />}
                     </div>
                   </div>
                 </button>
