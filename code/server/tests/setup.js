@@ -1,16 +1,18 @@
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet, MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 
 let mongoServer;
 
-export const setupTestDB = () => {
+export const setupTestDB = ({ replicaSet = false } = {}) => {
   beforeAll(async () => {
     // Disconnect if already connected
     if (mongoose.connection.readyState !== 0) {
       await mongoose.disconnect();
     }
 
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = replicaSet
+      ? await MongoMemoryReplSet.create({ replSet: { count: 1 } })
+      : await MongoMemoryServer.create();
     const uri = mongoServer.getUri();
 
     await mongoose.connect(uri, {
