@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import { User, USER_ROLES } from '../users/user.model.js';
 import { Session } from './session.model.js';
+import { EmailVerification } from './emailVerification.model.js';
 import { AppError } from '../../utils/appError.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS, AUDIT_SEVERITY } from '../audit/auditLog.model.js';
-import { sendResetPasswordEmail } from '../../utils/mailer.js';
+import { sendResetPasswordEmail, sendRegisterOtpEmail } from '../../utils/mailer.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -56,6 +58,99 @@ const recordLoginFailure = async ({ user, identifier, ipAddress, deviceInfo, rea
 };
 
 export class AuthService {
+  /**
+   * Bước 1 Đăng ký OTP: Kiểm tra trùng tài khoản, sinh OTP 6 số (5 phút) và gửi qua Email
+   */
+  static async sendRegisterOtp({ fullName, email, phone }) {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = phone.trim();
+
+    const existingUser = await User.findOne({
+      $or: [{ email: cleanEmail }, { phone: cleanPhone }]
+    }).lean();
+
+    if (existingUser) {
+      if (existingUser.email.toLowerCase() === cleanEmail) {
+        throw new AppError('Email này đã được sử dụng. Vui lòng chọn email khác.', 400, 'USER_EXISTS');
+      }
+      throw new AppError('Số điện thoại này đã được sử dụng. Vui lòng chọn số khác.', 400, 'USER_EXISTS');
+    }
+
+    const existingOtp = await EmailVerification.findOne({ email: cleanEmail });
+    if (
+      existingOtp &&
+      process.env.NODE_ENV !== 'test' &&
+      Date.now() - new Date(existingOtp.lastSentAt).getTime() < 30 * 1000
+    ) {
+      throw new AppError('Vui lòng chờ 30 giây trước khi yêu cầu gửi lại mã OTP.', 429, 'OTP_COOLDOWN');
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = hashToken(otp);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await EmailVerification.findOneAndUpdate(
+      { email: cleanEmail },
+      {
+        $set: {
+          otpHash,
+          attempts: 0,
+          lastSentAt: new Date(),
+          expiresAt
+        }
+      },
+      { upsert: true, new: true }
+    );
+
+    if (process.env.NODE_ENV !== 'test') {
+      console.info(`[TechOne Auth] Register OTP for ${cleanEmail}: ${otp}`);
+    }
+
+    await sendRegisterOtpEmail({ to: cleanEmail, fullName, otp });
+
+    return {
+      message: 'Mã xác thực OTP 6 chữ số đã được gửi tới Email của bạn.',
+      expiresInSeconds: 300
+    };
+  }
+
+  /**
+   * Bước 2 Đăng ký OTP: Xác minh OTP 6 số và tạo tài khoản CUSTOMER
+   */
+  static async verifyRegisterOtp({ fullName, email, phone, password, otp }, meta) {
+    const cleanEmail = email.trim().toLowerCase();
+    const record = await EmailVerification.findOne({ email: cleanEmail });
+
+    if (!record || new Date() > record.expiresAt) {
+      throw new AppError(
+        'Mã OTP không tồn tại hoặc đã hết hạn (hiệu lực 5 phút). Vui lòng gửi lại mã mới.',
+        400,
+        'OTP_EXPIRED'
+      );
+    }
+
+    if (record.attempts >= 5) {
+      throw new AppError(
+        'Bạn đã nhập sai OTP quá 5 lần. Vui lòng yêu cầu gửi lại mã OTP mới.',
+        429,
+        'OTP_MAX_ATTEMPTS'
+      );
+    }
+
+    if (hashToken(otp.trim()) !== record.otpHash) {
+      record.attempts += 1;
+      await record.save();
+      throw new AppError(
+        `Mã OTP không chính xác (còn ${Math.max(0, 5 - record.attempts)} lần thử).`,
+        400,
+        'INVALID_OTP'
+      );
+    }
+
+    await EmailVerification.deleteOne({ _id: record._id });
+    return AuthService.register({ fullName, email: cleanEmail, phone, password }, meta);
+  }
+
   /**
    * Register a new B2C Customer account
    */

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useDispatch } from 'react-redux';
 import {
@@ -11,7 +11,9 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  ArrowRight
+  ArrowRight,
+  ArrowLeft,
+  ShieldCheck
 } from 'lucide-react';
 import axiosClient from '../../../services/axiosClient.js';
 import { setCredentials } from '../../../store/slices/authSlice.js';
@@ -33,9 +35,21 @@ export const RegisterForm = () => {
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [step, setStep] = useState('FORM'); // 'FORM' | 'OTP'
+  const [otp, setOtp] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpInfo, setOtpInfo] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   // Password strength calculation
   const passwordStrength = useMemo(() => {
@@ -62,51 +76,89 @@ export const RegisterForm = () => {
     setError('');
   };
 
+  const sendOtpRequest = async () => {
+    const cleanPhone = formData.phone.trim();
+    const cleanEmail = formData.email.trim().toLowerCase();
+    await axiosClient.post('/auth/register/send-otp', {
+      fullName: formData.fullName.trim(),
+      phone: cleanPhone,
+      email: cleanEmail,
+      password: formData.password
+    });
+    setResendCooldown(30);
+    setOtpInfo(`Mã OTP 6 chữ số đã được gửi tới ${cleanEmail}. Vui lòng kiểm tra hộp thư (hoặc thư mục Spam).`);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
-    if (!formData.fullName.trim()) {
-      setError('Vui lòng nhập Họ và tên');
+    if (step === 'FORM') {
+      if (!formData.fullName.trim()) {
+        setError('Vui lòng nhập Họ và tên');
+        return;
+      }
+      const cleanPhone = formData.phone.trim();
+      if (!cleanPhone) {
+        setError('Vui lòng nhập Số điện thoại');
+        return;
+      }
+      if (!/^(0|\+84)(3|5|7|8|9)[0-9]{8}$/.test(cleanPhone)) {
+        setError('Số điện thoại không hợp lệ (gồm 10 chữ số chuẩn Việt Nam, VD: 0912345678)');
+        return;
+      }
+      if (!formData.email.trim()) {
+        setError('Vui lòng nhập Email');
+        return;
+      }
+      if (!formData.password) {
+        setError('Vui lòng nhập Mật khẩu');
+        return;
+      }
+      if (formData.password.length < 6 || !(/[A-Za-z]/.test(formData.password) && /[0-9]/.test(formData.password))) {
+        setError('Mật khẩu phải có tối thiểu 6 ký tự, bao gồm cả chữ cái và chữ số');
+        return;
+      }
+      if (formData.password !== formData.confirmPassword) {
+        setError('Mật khẩu xác nhận không trùng khớp');
+        return;
+      }
+      if (!formData.agreeTerms) {
+        setError('Bạn cần đồng ý với Điều khoản dịch vụ và Chính sách bảo mật');
+        return;
+      }
+
+      try {
+        setLoading(true);
+        await sendOtpRequest();
+        setOtp('');
+        setStep('OTP');
+      } catch (err) {
+        setError(
+          err.response?.data?.message ||
+            err.message ||
+            'Không thể gửi mã OTP. Vui lòng kiểm tra lại thông tin.'
+        );
+      } finally {
+        setLoading(false);
+      }
       return;
     }
-    const cleanPhone = formData.phone.trim();
-    if (!cleanPhone) {
-      setError('Vui lòng nhập Số điện thoại');
-      return;
-    }
-    if (!/^(0|\+84)(3|5|7|8|9)[0-9]{8}$/.test(cleanPhone)) {
-      setError('Số điện thoại không hợp lệ (gồm 10 chữ số chuẩn Việt Nam, VD: 0912345678)');
-      return;
-    }
-    if (!formData.email.trim()) {
-      setError('Vui lòng nhập Email');
-      return;
-    }
-    if (!formData.password) {
-      setError('Vui lòng nhập Mật khẩu');
-      return;
-    }
-    if (formData.password.length < 6 || !(/[A-Za-z]/.test(formData.password) && /[0-9]/.test(formData.password))) {
-      setError('Mật khẩu phải có tối thiểu 6 ký tự, bao gồm cả chữ cái và chữ số');
-      return;
-    }
-    if (formData.password !== formData.confirmPassword) {
-      setError('Mật khẩu xác nhận không trùng khớp');
-      return;
-    }
-    if (!formData.agreeTerms) {
-      setError('Bạn cần đồng ý với Điều khoản dịch vụ và Chính sách bảo mật');
+
+    const cleanOtp = otp.trim();
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      setError('Vui lòng nhập đủ 6 chữ số OTP được gửi qua Email');
       return;
     }
 
     try {
       setLoading(true);
-      const res = await axiosClient.post('/auth/register', {
+      const res = await axiosClient.post('/auth/register/verify-otp', {
         fullName: formData.fullName.trim(),
-        phone: cleanPhone,
+        phone: formData.phone.trim(),
         email: formData.email.trim().toLowerCase(),
-        password: formData.password
+        password: formData.password,
+        otp: cleanOtp
       });
 
       const user = res?.data?.user;
@@ -130,14 +182,14 @@ export const RegisterForm = () => {
       setTimeout(() => {
         navigate(user && accessToken ? '/' : '/login', {
           replace: true,
-          state: { message: 'Đăng ký tài khoản thành công!' }
+          state: { message: 'Xác thực OTP và đăng ký tài khoản thành công!' }
         });
       }, 1200);
     } catch (err) {
       setError(
         err.response?.data?.message ||
           err.message ||
-          'Đăng ký tài khoản thất bại. Vui lòng kiểm tra lại thông tin.'
+          'Xác thực OTP thất bại. Vui lòng kiểm tra lại mã OTP.'
       );
     } finally {
       setLoading(false);
@@ -183,6 +235,89 @@ export const RegisterForm = () => {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {step === 'OTP' ? (
+            <div className="space-y-4 animate-fade-in">
+              <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200/80 text-xs text-blue-900 flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-blue-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-bold">Xác thực Email đăng ký</p>
+                  <p className="text-blue-800 leading-relaxed">{otpInfo}</p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Nhập mã OTP (6 chữ số)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => {
+                    setOtp(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setError('');
+                  }}
+                  placeholder="• • • • • •"
+                  disabled={loading || success}
+                  className="w-full py-3.5 px-4 text-center text-2xl font-mono font-black tracking-[0.6em] rounded-2xl border border-slate-200 text-slate-900 placeholder:text-slate-300 focus:outline-hidden focus:border-blue-600 focus:ring-2 focus:ring-blue-100 transition-all"
+                />
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  disabled={loading || success}
+                  onClick={() => {
+                    setStep('FORM');
+                    setError('');
+                  }}
+                  className="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Sửa lại thông tin</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0 || loading || success}
+                  onClick={async () => {
+                    setError('');
+                    try {
+                      setLoading(true);
+                      await sendOtpRequest();
+                    } catch (err) {
+                      setError(err.response?.data?.message || err.message || 'Không thể gửi lại mã OTP.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                  className="font-bold text-blue-600 hover:text-blue-700 disabled:text-slate-400 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {resendCooldown > 0 ? `Gửi lại mã (${resendCooldown}s)` : 'Gửi lại mã OTP'}
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading || success}
+                className="w-full py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>ĐANG XÁC THỰC OTP...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>XÁC NHẬN &amp; TẠO TÀI KHOẢN</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+          <>
           {/* Full Name */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">Họ và tên</label>
@@ -367,11 +502,13 @@ export const RegisterForm = () => {
               </>
             ) : (
               <>
-                <span>TẠO TÀI KHOẢN</span>
+                <span>NHẬN MÃ OTP ĐĂNG KÝ</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
           </button>
+          </>
+          )}
         </form>
       </div>
 

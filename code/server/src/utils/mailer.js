@@ -176,3 +176,33 @@ export async function sendOrderConfirmationEmail({ to, order, branch }) {
     html
   });
 }
+
+export async function sendRegisterOtpEmail({ to, fullName, otp }) {
+  const safeName = escapeHtml(fullName || 'Quý khách');
+  const safeOtp = escapeHtml(otp || '');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 540px; margin: 0 auto; color: #0f172a; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
+      <div style="background: #2563eb; padding: 20px 24px; color: #ffffff;">
+        <h2 style="margin: 0; font-size: 18px;">TechOne — Mã xác thực đăng ký tài khoản</h2>
+      </div>
+      <div style="padding: 24px; line-height: 1.6; font-size: 14px;">
+        <p>Xin chào <strong>${safeName}</strong>,</p>
+        <p>Vui lòng nhập mã OTP 6 chữ số dưới đây để hoàn tất đăng ký tài khoản TechOne của bạn (mã có hiệu lực trong <strong>5 phút</strong>):</p>
+        <div style="text-align: center; margin: 24px 0;">
+          <span style="display: inline-block; letter-spacing: 8px; font-size: 28px; font-weight: 900; color: #1d4ed8; background: #eff6ff; border: 1px dashed #93c5fd; padding: 14px 24px; border-radius: 12px; font-family: monospace;">
+            ${safeOtp}
+          </span>
+        </div>
+        <p style="font-size: 12px; color: #64748b;">Không chia sẻ mã này cho bất kỳ ai. Nếu bạn không thực hiện đăng ký, hãy bỏ qua email này.</p>
+      </div>
+    </div>
+  `;
+
+  return sendMailSafe({
+    to,
+    subject: `[TechOne] Mã OTP xác thực đăng ký tài khoản: ${otp}`,
+    text: `Xin chào ${fullName || 'Quý khách'}, mã OTP xác thực đăng ký TechOne của bạn là: ${otp} (hiệu lực 5 phút).`,
+    html
+  });
+}
