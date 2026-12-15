@@ -158,7 +158,7 @@ export const RegisterForm = () => {
         </Link>
         <h1 className="text-2xl font-black text-slate-900 tracking-tight">Tạo tài khoản thành viên</h1>
         <p className="text-xs text-slate-500 mt-1">
-          Nhận ưu đãi độc quyền, tích điểm mua sắm và theo dõi e-Warranty dễ dàng
+          Theo dõi đơn hàng và tra cứu bảo hành điện tử
         </p>
       </div>
 
