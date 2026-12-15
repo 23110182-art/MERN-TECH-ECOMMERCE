@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSelector } from 'react-redux';
 import {
   ShieldAlert,
   Search,
@@ -10,8 +11,6 @@ import {
   CheckCircle2,
   SlidersHorizontal,
   Coins,
-  Truck,
-  UserCheck,
   FileText,
   Calendar,
   X,
@@ -32,16 +31,57 @@ const ACTION_LABELS = {
   POS_SHIFT_CASH_DROP: 'Rút tiền nộp két',
   POS_SHIFT_VOUCHER: 'Phiếu Thu/Chi két ca POS',
   POS_SHIFT_CLOSE: 'Chốt ca kiểm đếm két',
+  POS_SHIFT_DISCREPANCY_RESOLVE: 'Xử lý lệch két ca POS',
   ORDER_POS_CHECKOUT: 'Thanh toán tại quầy',
+  ORDER_ONLINE_CREATE: 'Tạo đơn online',
+  ORDER_PAYMENT_UPDATE: 'Cập nhật thanh toán online',
+  ORDER_DISPATCH: 'Đóng gói đơn hàng',
+  ORDER_COMPLETE: 'Hoàn tất bàn giao',
   ORDER_CANCEL: 'Hủy đơn hàng',
+  ORDER_VOID: 'Hủy hóa đơn POS đã hoàn tất',
   ORDER_RETURN: 'Trả hàng & Hoàn tiền',
+  ORDER_EXCHANGE_SKU: 'Đổi SKU tại quầy',
+  DELIVERY_ASSIGN: 'Phân công giao hàng',
+  DELIVERY_START: 'Bắt đầu giao hàng',
+  DELIVERY_FAIL: 'Giao hàng thất bại / Thu hồi',
+  DELIVERY_CONFIRM: 'Xác nhận giao thành công',
+  DELIVERY_RETURN: 'Nhận hàng hoàn về',
+  DELIVERY_COD_REMIT: 'Đối soát COD',
+  SETTLEMENT_PAYMENT: 'Tất toán liên chi nhánh',
+  CASHFLOW_SAFE_DEPOSIT: 'Nộp két sắt ra ngân hàng',
+  PROMOTION_CREATE: 'Tạo ưu đãi',
+  PROMOTION_UPDATE: 'Cập nhật ưu đãi',
+  PROMOTION_DELETE: 'Xóa ưu đãi nháp',
+  LOYALTY_PROGRAM_UPDATE: 'Cập nhật chính sách điểm',
+  LOYALTY_REWARD_UPSERT: 'Cập nhật phần thưởng',
+  LOYALTY_MANUAL_ADJUST: 'Điều chỉnh điểm thủ công',
+  LOYALTY_VOUCHER_SUSPEND: 'Thu hồi / Mở khóa mã đổi điểm',
+  APPROVAL_APPROVE: 'Phê duyệt yêu cầu',
+  APPROVAL_REJECT: 'Từ chối yêu cầu',
+  STOCKTAKE_APPLY: 'Cân bằng kiểm kho',
+  RMA_CREATE: 'Tạo phiếu RMA',
+  RMA_UPDATE: 'Cập nhật phiếu RMA',
+  COMPLAINT_CREATE: 'Tiếp nhận khiếu nại',
+  COMPLAINT_UPDATE: 'Xử lý khiếu nại',
+  ROSTER_ASSIGN: 'Phân công lịch ca',
+  PO_CREATE: 'Tạo đơn nhập hàng (PO)',
+  PO_RECEIVE: 'Nhập kho từ PO',
+  PO_PAYMENT: 'Thanh toán nhà cung cấp',
+  VENDOR_CREATE: 'Tạo nhà cung cấp',
+  EXPENSE_CREATE: 'Khai báo chi phí chi nhánh',
+  EXPENSE_REVIEW: 'Duyệt chi phí chi nhánh',
+  COMMISSION_RULE_CHANGE: 'Cập nhật quy tắc hoa hồng',
   USER_ROLE_CHANGE: 'Thay đổi quyền nhân sự',
   USER_STATUS_TOGGLE: 'Khóa / Mở tài khoản',
-  AUTH_LOGIN_FAILED: 'Đăng nhập thất bại'
+  AUTH_LOGIN_FAILED: 'Đăng nhập thất bại',
+  API_MUTATION: 'Thao tác cập nhật qua API'
 };
 
 export const AuditTrailPage = () => {
+  const authUser = useSelector((state) => state.auth?.user);
+  const isSuperAdmin = authUser?.role === 'SUPER_ADMIN';
   const [logs, setLogs] = useState([]);
+  const [exporting, setExporting] = useState(false);
   const [stats, setStats] = useState({
     totalToday: 0,
     criticalToday: 0,
@@ -153,29 +193,52 @@ export const AuditTrailPage = () => {
     setCurrentPage(1);
   };
 
-  const handleExportCsv = () => {
-    if (!logs || logs.length === 0) return;
-    const headers = ['Thời gian', 'Nhân sự', 'Email', 'Vai trò', 'Chi nhánh', 'Hành động', 'Mức độ', 'Đối tượng', 'Lý do / Ghi chú', 'IP'];
-    const rows = logs.map((l) => [
-      `"${new Date(l.timestamp).toLocaleString('vi-VN')}"`,
-      `"${l.actor?.fullName || ''}"`,
-      `"${l.actor?.email || ''}"`,
-      `"${l.actor?.role || ''}"`,
-      `"${l.actor?.branchCode || ''}"`,
-      `"${l.action || ''}"`,
-      `"${l.severity || ''}"`,
-      `"${String(l.target?.name || l.target?.code || '').replace(/"/g, '""')}"`,
-      `"${String(l.context?.reason || l.context?.notes || '').replace(/"/g, '""')}"`,
-      `"${l.context?.ipAddress || ''}"`
-    ]);
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `nhat-ky-kiem-toan-techone-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+  const handleExportCsv = async () => {
+    if (totalItems === 0 && logs.length === 0) return;
+    setExporting(true);
+    try {
+      const baseParams = { limit: 100 };
+      if (selectedAction !== 'ALL') baseParams.action = selectedAction;
+      if (selectedSeverity !== 'ALL') baseParams.severity = selectedSeverity;
+      if (isSuperAdmin && selectedBranchId !== 'ALL') baseParams.branchId = selectedBranchId;
+      if (search.trim()) baseParams.search = search.trim();
+      if (startDate) baseParams.startDate = startDate;
+      if (endDate) baseParams.endDate = endDate;
+
+      const allRows = [];
+      const maxPages = 10; // tối đa 1.000 bản ghi mỗi lần xuất CSV
+      for (let p = 1; p <= maxPages; p += 1) {
+        const res = await auditLogService.getLogs({ ...baseParams, page: p });
+        const pageLogs = Array.isArray(res?.logs) ? res.logs : [];
+        allRows.push(...pageLogs);
+        if (p >= (res?.pagination?.totalPages || 1) || pageLogs.length === 0) break;
+      }
+
+      if (allRows.length === 0) return;
+      const headers = ['Thời gian', 'Nhân sự', 'Email', 'Vai trò', 'Chi nhánh', 'Hành động', 'Mức độ', 'Đối tượng', 'Lý do / Ghi chú', 'IP'];
+      const rows = allRows.map((l) => [
+        `"${new Date(l.timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}"`,
+        `"${String(l.actor?.fullName || '').replace(/"/g, '""')}"`,
+        `"${String(l.actor?.email || '').replace(/"/g, '""')}"`,
+        `"${l.actor?.role || ''}"`,
+        `"${l.actor?.branchCode || ''}"`,
+        `"${l.action || ''}"`,
+        `"${l.severity || ''}"`,
+        `"${String(l.target?.name || l.target?.code || '').replace(/"/g, '""')}"`,
+        `"${String(l.context?.reason || l.context?.notes || '').replace(/"/g, '""')}"`,
+        `"${l.context?.ipAddress || ''}"`
+      ]);
+      const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `nhat-ky-kiem-toan-techone-${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExporting(false);
+    }
   };
 
   const getSeverityBadge = (sev) => {
@@ -238,11 +301,11 @@ export const AuditTrailPage = () => {
           <button
             type="button"
             onClick={handleExportCsv}
-            disabled={logs.length === 0}
+            disabled={exporting || (totalItems === 0 && logs.length === 0)}
             className="px-3.5 py-2 bg-rose-600 hover:bg-rose-500 disabled:bg-slate-800 disabled:text-slate-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-rose-600/20 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Xuất Báo Cáo CSV</span>
+            <span>{exporting ? 'Đang xuất...' : 'Xuất Báo Cáo CSV'}</span>
           </button>
         </div>
       </div>
@@ -257,7 +320,7 @@ export const AuditTrailPage = () => {
             </div>
           </div>
           <div className="text-2xl font-black font-mono text-blue-400">
-            {stats.totalToday || logs.length}
+            {stats.totalToday ?? 0}
           </div>
           <p className="text-[11px] text-slate-400 mt-1 truncate">Sự kiện nhạy cảm được ghi nhận</p>
         </div>
@@ -330,23 +393,25 @@ export const AuditTrailPage = () => {
 
             {/* Filter Dropdowns */}
             <div className="flex flex-wrap items-center gap-2">
-              {/* Branch Filter */}
-              <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
-                <Store className="w-3.5 h-3.5 text-blue-400" />
-                <span className="text-slate-400">Chi nhánh:</span>
-                <select
-                  value={selectedBranchId}
-                  onChange={(e) => handleFilterBranch(e.target.value)}
-                  className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer font-semibold"
-                >
-                  <option value="ALL" className="bg-slate-900">Tất cả chi nhánh</option>
-                  {branches.map((b) => (
-                    <option key={b._id} value={b._id} className="bg-slate-900">
-                      {b.branchName || b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Branch Filter (Chỉ mở cho SUPER_ADMIN; BRANCH_MANAGER tự động khóa chi nhánh) */}
+              {isSuperAdmin && (
+                <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
+                  <Store className="w-3.5 h-3.5 text-blue-400" />
+                  <span className="text-slate-400">Chi nhánh:</span>
+                  <select
+                    value={selectedBranchId}
+                    onChange={(e) => handleFilterBranch(e.target.value)}
+                    className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer font-semibold"
+                  >
+                    <option value="ALL" className="bg-slate-900">Tất cả chi nhánh</option>
+                    {branches.map((b) => (
+                      <option key={b._id} value={b._id} className="bg-slate-900">
+                        {b.branchName || b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Action Filter */}
               <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
