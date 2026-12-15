@@ -8,6 +8,7 @@ import {
   trackOrderSchema,
   completeOrderSchema,
   cancelOrderSchema,
+  cancelledRefundSchema,
   exchangeOrderSkuSchema,
   returnOrderSchema,
   posExchangeOrderSchema
@@ -18,6 +19,14 @@ import { authorize, scopeBranch } from '../../middlewares/rbac.middleware.js';
 import { USER_ROLES } from '../users/user.model.js';
 
 const router = Router();
+
+router.patch(
+  '/:id/refund-cancelled',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(cancelledRefundSchema),
+  OrderController.recordCancelledRefund
+);
 
 // 1. Luồng thanh toán tại quầy Web POS (STAFF, BRANCH_MANAGER, SUPER_ADMIN)
 router.post(

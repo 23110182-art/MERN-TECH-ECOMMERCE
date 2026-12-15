@@ -59,6 +59,8 @@ export const posCheckoutSchema = z
       .optional()
       .default(PAYMENT_METHODS.CASH),
     discountAmount: z.number().min(0, 'Giảm giá không được âm').optional().default(0),
+    couponCode: z.string().trim().max(64).optional(),
+    expectedTotal: z.number().min(0).optional(),
     customerInfo: z
       .object({
         fullName: z.string().trim().optional().default(''),
@@ -93,6 +95,10 @@ const b2cOrderItemSchema = z
   })
   .strict();
 
+export const cancelledRefundSchema = z.object({
+  reference: z.string().trim().min(3, 'Cần nhập mã chứng từ hoàn tiền.').max(80)
+}).strict();
+
 export const b2cCheckoutSchema = z
   .object({
     branchId: z
@@ -115,6 +121,8 @@ export const b2cCheckoutSchema = z
     paymentMethod: z.enum([PAYMENT_METHODS.CASH, PAYMENT_METHODS.VNPAY, PAYMENT_METHODS.STRIPE], {
       errorMap: () => ({ message: 'Phương thức thanh toán B2C phải là CASH, VNPAY hoặc STRIPE' })
     }),
+    couponCode: z.string().trim().max(64).optional(),
+    expectedTotal: z.number().min(0).optional(),
     fulfillmentMethod: z
       .enum(Object.values(FULFILLMENT_METHODS))
       .optional()
@@ -140,7 +148,7 @@ export const dispatchOrderSchema = z
       .optional()
       .default([]),
     orderStatus: z
-      .enum(['READY_FOR_PICKUP', 'READY_FOR_SHIPPING', 'SHIPPING', 'COMPLETED'])
+      .enum(['READY_FOR_PICKUP', 'READY_FOR_SHIPPING'])
       .optional()
   })
   .strict();
