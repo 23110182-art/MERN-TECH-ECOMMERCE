@@ -78,7 +78,7 @@ export const AdminBranchesUsersPage = () => {
   const handleUpdateUserRole = async (userId, role, currentBranchId) => {
     try {
       const payload = { role };
-      if ((role === 'STAFF' || role === 'BRANCH_MANAGER') && !currentBranchId) {
+      if (['STAFF', 'BRANCH_MANAGER', 'SHIPPER'].includes(role) && !currentBranchId) {
         const defaultRetailBranch =
           branches.find((b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ') || branches[0];
         if (defaultRetailBranch?._id) {

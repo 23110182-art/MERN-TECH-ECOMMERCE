@@ -49,6 +49,8 @@ export const LoginForm = () => {
     // RBAC Navigation
     if (user.role === 'SUPER_ADMIN') {
       navigate('/portal/hq/command-center', { replace: true });
+    } else if (user.role === 'SHIPPER') {
+      navigate('/portal/delivery', { replace: true });
     } else if (user.role === 'BRANCH_MANAGER' || user.role === 'STAFF') {
       navigate('/portal/pos', { replace: true });
     } else {

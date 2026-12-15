@@ -30,7 +30,9 @@ export const UserFormModal = ({
   const [phone, setPhone] = useState(() => editingUser?.phone || '');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState(() =>
-    restrictedToStaff ? 'STAFF' : editingUser?.role || 'STAFF'
+    restrictedToStaff
+      ? (['STAFF', 'SHIPPER'].includes(editingUser?.role) ? editingUser.role : 'STAFF')
+      : editingUser?.role || 'STAFF'
   );
   const [branchId, setBranchId] = useState(() => initialBranchId);
   const [showPassword, setShowPassword] = useState(false);
@@ -39,8 +41,8 @@ export const UserFormModal = ({
 
   if (!isOpen) return null;
 
-  const effectiveRole = restrictedToStaff ? 'STAFF' : role;
-  const isBranchRequired = effectiveRole === 'STAFF' || effectiveRole === 'BRANCH_MANAGER';
+  const effectiveRole = restrictedToStaff && !['STAFF', 'SHIPPER'].includes(role) ? 'STAFF' : role;
+  const isBranchRequired = ['STAFF', 'BRANCH_MANAGER', 'SHIPPER'].includes(effectiveRole);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -66,6 +68,8 @@ export const UserFormModal = ({
           updatePayload.email = email.trim();
           updatePayload.role = effectiveRole;
           updatePayload.branchId = targetBranchId;
+        } else {
+          updatePayload.role = effectiveRole;
         }
         if (password.trim()) {
           updatePayload.password = password;
@@ -208,11 +212,11 @@ export const UserFormModal = ({
               </label>
               <select
                 value={effectiveRole}
-                disabled={restrictedToStaff}
                 onChange={(e) => setRole(e.target.value)}
                 className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-blue-500 cursor-pointer disabled:opacity-60"
               >
                 <option value="STAFF">STAFF (Nhân viên)</option>
+                <option value="SHIPPER">SHIPPER (Nhân viên giao hàng)</option>
                 {!restrictedToStaff && (
                   <>
                     <option value="BRANCH_MANAGER">BRANCH_MANAGER (Cửa hàng trưởng)</option>
