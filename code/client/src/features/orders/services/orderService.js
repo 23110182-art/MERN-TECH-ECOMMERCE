@@ -98,6 +98,23 @@ export const orderService = {
     return response?.data?.order || response?.data;
   },
 
+  shipOrder: async (orderId) => {
+    const response = await axiosClient.patch(`/orders/${orderId}/ship`);
+    return response?.data?.order || response?.data;
+  },
+
+  cancelMyOrder: async (orderId, reason = '') => {
+    const response = await axiosClient.patch(`/orders/my-orders/${orderId}/cancel`, {
+      ...(reason ? { reason } : {})
+    });
+    return response?.data?.order || response?.data;
+  },
+
+  updateMyShippingAddress: async (orderId, payload) => {
+    const response = await axiosClient.patch(`/orders/my-orders/${orderId}/shipping-address`, payload);
+    return response?.data?.order || response?.data;
+  },
+
   cancelOrder: async (orderId, reason) => {
     const response = await axiosClient.patch(`/orders/${orderId}/cancel`, { reason });
     return response?.data?.order || response?.data;

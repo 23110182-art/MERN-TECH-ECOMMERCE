@@ -110,6 +110,14 @@ export const b2cCheckoutSchema = z
           .trim()
           .regex(VIETNAMESE_PHONE_REGEX, 'Số điện thoại người nhận không đúng định dạng di động Việt Nam'),
         address: z.string({ required_error: 'Địa chỉ giao hàng là bắt buộc' }).trim().min(1, 'Địa chỉ giao hàng không được để trống'),
+        email: z
+          .string()
+          .trim()
+          .refine((val) => !val || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val), {
+            message: 'Email nhận xác nhận không đúng định dạng'
+          })
+          .optional()
+          .default(''),
         lat: z.number().min(-90).max(90).nullable().optional(),
         lng: z.number().min(-180).max(180).nullable().optional()
       })
@@ -258,5 +266,37 @@ export const posExchangeOrderSchema = z
       .max(300, 'Lý do tối đa 300 ký tự')
       .optional()
       .default('Đổi / Trả hàng trực tiếp tại quầy POS')
+  })
+  .strict();
+
+export const cancelMyOrderSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .max(300, 'Lý do hủy đơn tối đa 300 ký tự')
+      .optional()
+      .default('Khách hàng chủ động hủy đơn trên hệ thống')
+  })
+  .strict();
+
+export const updateMyShippingAddressSchema = z
+  .object({
+    fullName: z
+      .string({ required_error: 'Họ tên người nhận là bắt buộc' })
+      .trim()
+      .min(1, 'Họ tên người nhận không được để trống')
+      .max(100, 'Họ tên tối đa 100 ký tự'),
+    phone: z
+      .string({ required_error: 'Số điện thoại người nhận là bắt buộc' })
+      .trim()
+      .regex(VIETNAMESE_PHONE_REGEX, 'Số điện thoại người nhận không đúng định dạng di động Việt Nam'),
+    address: z
+      .string({ required_error: 'Địa chỉ giao hàng là bắt buộc' })
+      .trim()
+      .min(3, 'Địa chỉ giao hàng tối thiểu 3 ký tự')
+      .max(300, 'Địa chỉ giao hàng tối đa 300 ký tự'),
+    lat: z.number().min(-90).max(90).nullable().optional(),
+    lng: z.number().min(-180).max(180).nullable().optional()
   })
   .strict();

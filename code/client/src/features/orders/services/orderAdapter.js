@@ -87,6 +87,7 @@ export const toB2cCheckoutPayload = (cartState = {}, shippingForm = {}) => {
     fullName: (shippingForm.fullName || '').trim(),
     phone: (shippingForm.phone || '').trim(),
     address: (shippingForm.address || '').trim(),
+    ...(shippingForm.email?.trim() ? { email: shippingForm.email.trim() } : {}),
     ...(typeof shippingForm.lat === 'number' && typeof shippingForm.lng === 'number'
       ? { lat: shippingForm.lat, lng: shippingForm.lng }
       : {}),

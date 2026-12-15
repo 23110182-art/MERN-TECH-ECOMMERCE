@@ -87,14 +87,14 @@ export const ForgotPasswordPage = () => {
               ) : (
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-3">
                   <p className="text-slate-600 leading-relaxed">
-                    Tuân thủ chuẩn an toàn thông tin (H1), mã xác thực không trả về trong JSON response mà được gửi qua email (hoặc in tại log máy chủ trong môi trường phát triển). Nếu bạn đã nhận mã token, bấm bên dưới để đặt lại mật khẩu:
+                    Nếu Email hoặc Số điện thoại thuộc về một tài khoản hợp lệ, hệ thống đã gửi liên kết đặt lại mật khẩu (hiệu lực <strong>15 phút</strong>) tới địa chỉ Gmail đăng ký của bạn. Vui lòng kiểm tra hộp thư đến hoặc thư mục Spam.
                   </p>
                   <button
                     type="button"
                     onClick={() => navigate('/reset-password')}
                     className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
-                    <span>Nhập mã xác thực & Đặt lại mật khẩu</span>
+                    <span>Đã có mã xác thực? Đặt lại mật khẩu ngay</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

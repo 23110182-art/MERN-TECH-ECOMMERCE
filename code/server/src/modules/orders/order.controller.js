@@ -61,6 +61,36 @@ export class OrderController {
     });
   });
 
+  static cancelMyOrder = catchAsync(async (req, res) => {
+    const order = await OrderService.cancelMyOrder(req.params.id, req.body, req.user);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã hủy đơn hàng và hoàn trả tồn kho thành công',
+      data: { order }
+    });
+  });
+
+  static updateMyShippingAddress = catchAsync(async (req, res) => {
+    const order = await OrderService.updateMyShippingAddress(req.params.id, req.body, req.user);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã cập nhật địa chỉ giao hàng thành công',
+      data: { order }
+    });
+  });
+
+  static shipOrder = catchAsync(async (req, res) => {
+    const order = await OrderService.shipOrder(req.params.id, req.user);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã chuyển đơn hàng sang trạng thái Đang giao hàng (SHIPPING)',
+      data: { order }
+    });
+  });
+
   static getBranchOrders = catchAsync(async (req, res) => {
     const targetBranchId = req.scopedBranchId || req.query.branchId;
     const result = await OrderService.getBranchOrders(targetBranchId, req.query);

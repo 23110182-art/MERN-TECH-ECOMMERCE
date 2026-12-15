@@ -173,6 +173,7 @@ export const BranchOrdersPage = () => {
   const [isInventoryLoading, setIsInventoryLoading] = useState(false);
   const [isExchanging, setIsExchanging] = useState(false);
   const [exchangeModalError, setExchangeModalError] = useState('');
+  const [completeConfirmOrder, setCompleteConfirmOrder] = useState(null);
 
   useEffect(() => {
     const loadBranches = async () => {
@@ -406,14 +407,42 @@ export const BranchOrdersPage = () => {
     }
   };
 
-  const handleCompleteOrder = async (order) => {
+  const handleStartShipping = async (order) => {
     if (!order) return;
-    const isUnpaid = order.paymentStatus !== 'PAID';
-    const confirmMsg = isUnpaid
-      ? `Đơn hàng ${order.orderCode} chưa thanh toán (${formatVND(order.totalAmount)}).\n\nBạn xác nhận ĐÃ THU ĐỦ TIỀN mặt/chuyển khoản từ khách hàng và BÀN GIAO MÁY thành công?\n\nHệ thống sẽ:\n- Cập nhật trạng thái Đã Thanh Toán (PAID)\n- Hoàn tất đơn hàng (COMPLETED)\n- Kích hoạt bảo hành điện tử chính hãng cho toàn bộ mã Serial.`
-      : `Xác nhận khách hàng đã nhận máy cho đơn hàng ${order.orderCode}?\n\nHệ thống sẽ hoàn tất đơn hàng và kích hoạt bảo hành điện tử chính hãng ngay lập tức.`;
+    setActionLoading(true);
+    try {
+      const updated = await orderService.shipOrder(order._id);
+      setOrders((prev) =>
+        prev.map((o) =>
+          String(o._id) === String(order._id)
+            ? { ...o, orderStatus: 'SHIPPING', ...(updated && typeof updated === 'object' ? updated : {}) }
+            : o
+        )
+      );
+      showToast(
+        'success',
+        'Đã xuất giao đơn hàng',
+        `Đơn hàng ${order.orderCode} đã chuyển sang trạng thái Đang vận chuyển (SHIPPING).`
+      );
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        'Không thể chuyển trạng thái giao hàng.';
+      showToast('error', 'Lỗi cập nhật giao hàng', errMsg);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
-    if (!window.confirm(confirmMsg)) return;
+  const handleCompleteOrder = (order) => {
+    if (!order) return;
+    setCompleteConfirmOrder(order);
+  };
+
+  const confirmCompleteOrder = async () => {
+    const order = completeConfirmOrder;
+    if (!order) return;
 
     setActionLoading(true);
     try {
@@ -429,6 +458,7 @@ export const BranchOrdersPage = () => {
       setOrders((prev) =>
         prev.map((o) => (String(o._id) === String(order._id) ? { ...o, ...patchData } : o))
       );
+      setCompleteConfirmOrder(null);
       showToast(
         'success',
         'Bàn giao máy thành công',
@@ -1155,6 +1185,21 @@ export const BranchOrdersPage = () => {
                               </button>
                             )}
                           {!isClickCollect &&
+                            order.orderStatus === 'READY_FOR_SHIPPING' &&
+                            order.orderType === 'B2C_ONLINE' &&
+                            canComplete && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartShipping(order)}
+                                disabled={actionLoading}
+                                title="Chuyển sang Đang vận chuyển (SHIPPING)"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-600 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <Truck className="h-3.5 w-3.5" />
+                                Xuất giao
+                              </button>
+                            )}
+                          {!isClickCollect &&
                             ['PROCESSING', 'READY_FOR_SHIPPING', 'SHIPPING'].includes(order.orderStatus) &&
                             order.orderType === 'B2C_ONLINE' &&
                             canComplete && (
@@ -1389,6 +1434,21 @@ export const BranchOrdersPage = () => {
                                   >
                                     <Store className="h-4 w-4" />
                                     Mở tại quầy POS
+                                  </button>
+                                )}
+
+                              {!isClickCollect &&
+                                order.orderStatus === 'READY_FOR_SHIPPING' &&
+                                order.orderType === 'B2C_ONLINE' &&
+                                canComplete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartShipping(order)}
+                                    disabled={actionLoading}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-900/30 transition-all disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Truck className="h-4 w-4" />
+                                    Bắt đầu giao hàng (SHIPPING)
                                   </button>
                                 )}
 
@@ -2002,6 +2062,72 @@ export const BranchOrdersPage = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Confirm Complete Delivery Order Modal (thay window.confirm) */}
+      {completeConfirmOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !actionLoading && setCompleteConfirmOrder(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Xác nhận hoàn tất &amp; bàn giao đơn</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Đơn hàng <span className="font-mono font-bold text-emerald-300">{completeConfirmOrder.orderCode}</span>
+                </p>
+              </div>
+            </div>
+
+            {completeConfirmOrder.paymentStatus !== 'PAID' ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200 space-y-1.5">
+                <p className="font-semibold">
+                  Đơn hàng chưa thanh toán ({formatVND(completeConfirmOrder.totalAmount)}).
+                </p>
+                <p className="text-[11px] text-amber-200/80">
+                  Xác nhận đã thu đủ tiền mặt / chuyển khoản từ khách hàng và bàn giao máy thành công?
+                </p>
+              </div>
+            ) : (
+              <p className="text-slate-300 leading-relaxed">
+                Xác nhận khách hàng đã nhận máy thành công cho đơn hàng{' '}
+                <strong className="text-white">{completeConfirmOrder.orderCode}</strong>?
+              </p>
+            )}
+
+            <ul className="text-[11px] text-slate-400 space-y-1 list-disc list-inside bg-slate-950/70 rounded-xl p-3 border border-slate-800">
+              <li>Cập nhật trạng thái thanh toán: <strong className="text-emerald-400">Đã thanh toán (PAID)</strong></li>
+              <li>Hoàn tất đơn hàng (<strong className="text-emerald-400">COMPLETED</strong>)</li>
+              <li>Kích hoạt bảo hành điện tử 12 tháng cho toàn bộ Serial đã gán</li>
+            </ul>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => setCompleteConfirmOrder(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={confirmCompleteOrder}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? 'Đang xử lý...' : 'Xác nhận hoàn tất'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

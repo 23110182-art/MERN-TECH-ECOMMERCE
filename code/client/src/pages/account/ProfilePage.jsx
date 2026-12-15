@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   User,
   MapPin,
@@ -22,17 +22,23 @@ import {
   Calendar,
   Lock,
   ArrowRight,
-  Wrench
+  Wrench,
+  LogOut
 } from 'lucide-react';
 import userService from '../../features/users/services/userService.js';
 import { orderService } from '../../features/orders/services/orderService.js';
 import complaintService from '../../features/complaints/services/complaintService.js';
 import CustomerSupportModal from '../../features/complaints/components/CustomerSupportModal.jsx';
-import { setCredentials } from '../../store/slices/authSlice.js';
+import axiosClient from '../../services/axiosClient.js';
+import { setCredentials, logout } from '../../store/slices/authSlice.js';
+import { clearCart } from '../../store/slices/cartSlice.js';
 
 export const ProfilePage = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const authUser = useSelector((state) => state.auth?.user);
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+  const [logoutAllLoading, setLogoutAllLoading] = useState(false);
   const accessToken = useSelector((state) => state.auth?.accessToken);
 
   const [activeTab, setActiveTab] = useState('PROFILE'); // 'PROFILE' | 'ADDRESSES' | 'WARRANTY'
@@ -146,12 +152,22 @@ export const ProfilePage = () => {
                   : [];
                 if (serials.length > 0) {
                   for (const sn of serials) {
+                    const sw = order.serialWarranties?.[sn] || null;
                     const isActivated =
-                      order.orderStatus === 'COMPLETED' || order.orderStatus === 'PARTIALLY_RETURNED';
-                    const purchaseDate = new Date(order.completedAt || order.createdAt || Date.now());
+                      order.orderStatus === 'COMPLETED' ||
+                      order.orderStatus === 'PARTIALLY_RETURNED' ||
+                      Boolean(sw?.soldAt);
+                    const purchaseDate = new Date(
+                      sw?.soldAt || order.completedAt || order.createdAt || Date.now()
+                    );
                     const warrantyMonths = Number(item.warrantyMonths) > 0 ? Number(item.warrantyMonths) : 12;
-                    const expiryDate = new Date(purchaseDate);
-                    expiryDate.setMonth(expiryDate.getMonth() + warrantyMonths);
+                    const expiryDate = sw?.warrantyEndDate
+                      ? new Date(sw.warrantyEndDate)
+                      : (() => {
+                          const d = new Date(purchaseDate);
+                          d.setMonth(d.getMonth() + warrantyMonths);
+                          return d;
+                        })();
                     const isExpired = isActivated && Date.now() > expiryDate.getTime();
 
                     deviceList.push({
@@ -640,7 +656,7 @@ export const ProfilePage = () => {
                     </div>
                   </div>
 
-                  <div className="pt-2">
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="submit"
                       disabled={pwdLoading}
@@ -648,9 +664,73 @@ export const ProfilePage = () => {
                     >
                       {pwdLoading ? 'Đang cập nhật...' : 'Cập Nhật Mật Khẩu'}
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setLogoutAllOpen(true)}
+                      className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Đăng xuất tất cả thiết bị</span>
+                    </button>
                   </div>
                 </form>
               </div>
+
+              {logoutAllOpen && (
+                <div
+                  className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                  onClick={() => !logoutAllLoading && setLogoutAllOpen(false)}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                        <LogOut className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">Đăng xuất khỏi tất cả thiết bị?</h3>
+                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                          Toàn bộ phiên đăng nhập trên các trình duyệt và thiết bị khác sẽ bị thu hồi ngay lập tức. Bạn sẽ cần đăng nhập lại.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={logoutAllLoading}
+                        onClick={() => setLogoutAllOpen(false)}
+                        className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        disabled={logoutAllLoading}
+                        onClick={async () => {
+                          setLogoutAllLoading(true);
+                          try {
+                            await axiosClient.post('/auth/logout-all');
+                          } catch {
+                            // still clear local state
+                          } finally {
+                            dispatch(clearCart());
+                            dispatch(logout());
+                            setLogoutAllLoading(false);
+                            setLogoutAllOpen(false);
+                            navigate('/login', { replace: true });
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {logoutAllLoading ? 'Đang xử lý...' : 'Xác nhận đăng xuất'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -9,8 +9,6 @@ import {
   ShoppingBag,
   ShieldCheck,
   CreditCard,
-  MapPin,
-  Store,
   AlertTriangle,
   CheckCircle2,
   RefreshCw
@@ -20,23 +18,8 @@ import {
   updateQuantity,
   clearCart
 } from '../../store/slices/cartSlice.js';
-import { branchService } from '../../features/branches/services/branchService.js';
 import { cartService } from '../../features/cart/services/cartService.js';
 import AccessoryRecommendations from '../../features/products/components/AccessoryRecommendations.jsx';
-
-const getInitialBranchId = () => {
-  try {
-    const raw = localStorage.getItem('techone_selected_branch') || '';
-    if (!raw) return '';
-    if (raw.startsWith('{')) {
-      const parsed = JSON.parse(raw);
-      return parsed?._id || '';
-    }
-    return raw;
-  } catch {
-    return '';
-  }
-};
 
 export const CartPage = () => {
   const dispatch = useDispatch();
@@ -45,35 +28,8 @@ export const CartPage = () => {
   const authUser = useSelector((state) => state.auth?.user);
   const isAuthenticated = useSelector((state) => state.auth?.isAuthenticated);
 
-  const [branches, setBranches] = useState([]);
-  const [selectedBranchId, setSelectedBranchId] = useState(getInitialBranchId);
   const [liveCart, setLiveCart] = useState(null);
   const [checkingStock, setCheckingStock] = useState(false);
-
-  useEffect(() => {
-    let ignore = false;
-    const loadBranches = async () => {
-      try {
-        const list = await branchService.getBranches();
-        const retailBranches = (Array.isArray(list) ? list : []).filter(
-          (b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ' && b.isActive !== false
-        );
-        if (!ignore && retailBranches.length > 0) {
-          setBranches(retailBranches);
-          if (!selectedBranchId || !retailBranches.some((b) => b._id === selectedBranchId)) {
-            setSelectedBranchId(retailBranches[0]._id);
-            localStorage.setItem('techone_selected_branch', JSON.stringify(retailBranches[0]));
-          }
-        }
-      } catch (err) {
-        console.warn('[CartPage] Failed to load branches:', err);
-      }
-    };
-    loadBranches();
-    return () => {
-      ignore = true;
-    };
-  }, [selectedBranchId]);
 
   const itemsSignature = useMemo(
     () =>
@@ -87,7 +43,7 @@ export const CartPage = () => {
     [items]
   );
 
-  // Đối chiếu giá bán và tồn kho thời gian thực tại chi nhánh đang chọn
+  // Đối chiếu giá bán và tồn kho thời gian thực toàn chuỗi
   useEffect(() => {
     if (items.length === 0) {
       return;
@@ -97,7 +53,7 @@ export const CartPage = () => {
     Promise.resolve()
       .then(() => {
         if (!cancelled) setCheckingStock(true);
-        return cartService.previewCart(items, selectedBranchId || null);
+        return cartService.previewCart(items, null);
       })
       .then((preview) => {
         if (!cancelled && preview) {
@@ -116,27 +72,7 @@ export const CartPage = () => {
     return () => {
       cancelled = true;
     };
-  }, [itemsSignature, selectedBranchId, items]);
-
-  const handleBranchChange = (e) => {
-    const newId = e.target.value;
-    setSelectedBranchId(newId);
-    const branchObj = branches.find((b) => b._id === newId);
-    try {
-      localStorage.setItem('techone_selected_branch', branchObj ? JSON.stringify(branchObj) : newId);
-      if (branchObj) {
-        window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: branchObj }));
-      }
-    } catch {
-      // ignore
-    }
-
-    if (isAuthenticated && authUser?.role === 'CUSTOMER') {
-      cartService.syncCart(items, newId).catch(() => {});
-    }
-  };
-
-  const selectedBranch = branches.find((b) => b._id === selectedBranchId) || branches[0];
+  }, [itemsSignature, items]);
 
   const liveItemMap = useMemo(() => {
     const map = new Map();
@@ -160,7 +96,7 @@ export const CartPage = () => {
 
   const handleProceedToCheckout = () => {
     if (hasStockIssue) return;
-    navigate(`/checkout?branchId=${selectedBranchId || selectedBranch?._id || ''}`);
+    navigate('/checkout');
   };
 
   const renderStockBadge = (liveInfo) => {
@@ -186,7 +122,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg mt-1">
           <AlertTriangle className="w-3 h-3" />
-          Hết hàng tại chi nhánh (Hệ thống còn {liveInfo.totalNetworkStock} sản phẩm)
+          Tạm hết hàng trên toàn hệ thống
         </span>
       );
     }
@@ -195,7 +131,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-lg mt-1">
           <AlertTriangle className="w-3 h-3" />
-          Vượt tồn kho chi nhánh (Chỉ còn {liveInfo.availableStock} sản phẩm)
+          Vượt tồn kho khả dụng (Chỉ còn {liveInfo.availableStock} sản phẩm)
         </span>
       );
     }
@@ -204,7 +140,7 @@ export const CartPage = () => {
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-lg mt-1">
           <CheckCircle2 className="w-3 h-3" />
-          Sắp hết • Còn {liveInfo.availableStock} sản phẩm tại chi nhánh
+          Sắp hết • Còn {liveInfo.availableStock} sản phẩm trên hệ thống
         </span>
       );
     }
@@ -212,7 +148,7 @@ export const CartPage = () => {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg mt-1">
         <CheckCircle2 className="w-3 h-3" />
-        Sẵn sàng • Còn {liveInfo.availableStock} sản phẩm tại chi nhánh
+        Sẵn sàng • Còn {liveInfo.availableStock} sản phẩm trên hệ thống
       </span>
     );
   };
@@ -238,7 +174,7 @@ export const CartPage = () => {
               Giỏ hàng ({totalQuantity} sản phẩm)
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tồn kho thực tế theo chi nhánh • Giá cập nhật đồng bộ toàn chuỗi
+              Tồn kho &amp; giá bán cập nhật đồng bộ toàn chuỗi
               {isAuthenticated && authUser?.role === 'CUSTOMER' && ' • Đã đồng bộ tài khoản'}
             </p>
           </div>
@@ -258,9 +194,9 @@ export const CartPage = () => {
         <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 flex items-start gap-3 text-xs text-red-800">
           <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold">Một số sản phẩm không đủ tồn kho tại chi nhánh đang chọn</p>
+            <p className="font-bold">Một số sản phẩm không đủ tồn kho khả dụng</p>
             <p className="text-red-700 mt-0.5">
-              Vui lòng điều chỉnh số lượng, xóa sản phẩm hết hàng hoặc chuyển sang chi nhánh khác còn hàng để tiếp tục thanh toán.
+              Vui lòng điều chỉnh số lượng hoặc xóa sản phẩm tạm hết hàng để tiếp tục thanh toán.
             </p>
           </div>
         </div>
@@ -375,38 +311,6 @@ export const CartPage = () => {
                 </div>
               );
             })}
-
-            {/* Select Branch for Pickup / Fulfillment */}
-            <div className="bg-blue-50/60 rounded-3xl border border-blue-100 p-5 shadow-xs">
-              <div className="flex items-center gap-2.5 mb-2.5">
-                <Store className="w-4 h-4 text-blue-600" />
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Chi nhánh xử lý & Nhận máy
-                </h3>
-              </div>
-              <p className="text-xs text-slate-500 mb-3">
-                Chọn showroom TechOne gần bạn để kiểm tra tồn kho thực tế và giữ hàng trực tuyến:
-              </p>
-              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
-                <select
-                  value={selectedBranchId}
-                  onChange={handleBranchChange}
-                  className="bg-white border border-blue-200 rounded-xl px-3.5 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20 cursor-pointer shadow-xs flex-1"
-                >
-                  {branches.map((b) => (
-                    <option key={b._id} value={b._id}>
-                      {b.name || b.branchName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {selectedBranch?.address && (
-                <div className="mt-2.5 flex items-start gap-1.5 text-xs text-slate-600">
-                  <MapPin className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
-                  <span>{selectedBranch.address}</span>
-                </div>
-              )}
-            </div>
           </div>
 
           {/* Cart Summary Card */}
@@ -424,12 +328,9 @@ export const CartPage = () => {
                 <span>Gói bảo vệ:</span>
                 <span className="font-bold text-slate-900">TechOne Care Chính hãng</span>
               </div>
-              {selectedBranch && (
-                <div className="pt-2 border-t border-slate-100 text-slate-500">
-                  <span className="block text-[11px] text-slate-400 font-semibold mb-0.5">CHI NHÁNH XỬ LÝ:</span>
-                  <span className="font-bold text-slate-800 text-xs">{selectedBranch.name || selectedBranch.branchName}</span>
-                </div>
-              )}
+              <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
+                Phương thức <strong>Giao tận nơi</strong> hoặc <strong>Nhận tại cửa hàng</strong> được chọn ở bước Thanh toán tiếp theo.
+              </div>
               <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline">
                 <span className="text-sm font-bold text-slate-900">Tổng thanh toán:</span>
                 <span className="text-2xl font-black text-blue-600">
@@ -460,7 +361,7 @@ export const CartPage = () => {
 
         <AccessoryRecommendations
           productIds={items.map((i) => i.productId)}
-          branchId={selectedBranchId || null}
+          branchId={null}
         />
         </>
       )}

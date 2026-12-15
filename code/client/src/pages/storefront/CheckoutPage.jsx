@@ -109,6 +109,7 @@ export const CheckoutPage = () => {
   // Customer form inputs
   const [fullName, setFullName] = useState(authUser?.fullName || '');
   const [phone, setPhone] = useState(authUser?.phone || '');
+  const [email, setEmail] = useState(authUser?.email || '');
   const [address, setAddress] = useState(authUser?.address || '');
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('VNPAY');
@@ -387,6 +388,7 @@ export const CheckoutPage = () => {
         {
           fullName: fullName.trim(),
           phone: cleanPhone,
+          email: email.trim(),
           address: finalAddress,
           fulfillmentMethod: deliveryType,
           branchId: selectedBranchId || chosenBranch?._id,
@@ -768,6 +770,19 @@ export const CheckoutPage = () => {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-blue-500 transition-colors"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Email nhận xác nhận đơn hàng <span className="text-slate-400 font-normal">(Tùy chọn)</span>
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Ví dụ: tenban@gmail.com (để nhận mã đơn & link tra cứu qua Email)"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-blue-500 transition-colors"
+                />
               </div>
 
               {/* Địa chỉ giao hàng khi chọn Giao tận nơi */}

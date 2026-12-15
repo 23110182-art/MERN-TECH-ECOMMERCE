@@ -13,10 +13,13 @@ import {
   AlertCircle,
   Star,
   Send,
-  Wrench
+  Wrench,
+  XCircle,
+  Edit3
 } from 'lucide-react';
 import { orderService } from '../../features/orders/services/orderService.js';
 import { reviewService } from '../../features/reviews/services/reviewService.js';
+import userService from '../../features/users/services/userService.js';
 import CustomerSupportModal from '../../features/complaints/components/CustomerSupportModal.jsx';
 
 const REVIEW_TAGS = [
@@ -41,6 +44,15 @@ export const OrderDetailPage = () => {
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [supportSerial, setSupportSerial] = useState('');
   const [supportBanner, setSupportBanner] = useState('');
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+  const [addressModalOpen, setAddressModalOpen] = useState(false);
+  const [savedAddresses, setSavedAddresses] = useState([]);
+  const [addrForm, setAddrForm] = useState({ fullName: '', phone: '', address: '' });
+  const [updatingAddr, setUpdatingAddr] = useState(false);
+  const [addrError, setAddrError] = useState('');
 
   useEffect(() => {
     let ignore = false;
@@ -216,7 +228,46 @@ export const OrderDetailPage = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {order.orderStatus === 'PENDING' && (
+            <button
+              type="button"
+              onClick={() => {
+                setCancelReason('');
+                setCancelError('');
+                setCancelModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <XCircle className="w-3.5 h-3.5 text-rose-600" />
+              <span>Hủy đơn hàng</span>
+            </button>
+          )}
+          {order.fulfillmentMethod !== 'CLICK_COLLECT' &&
+            ['PENDING', 'PROCESSING'].includes(order.orderStatus) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setAddrError('');
+                  setAddrForm({
+                    fullName: order.shippingAddress?.fullName || order.customerInfo?.fullName || '',
+                    phone: order.shippingAddress?.phone || order.customerInfo?.phone || '',
+                    address: order.shippingAddress?.address || order.customerInfo?.address || ''
+                  });
+                  setAddressModalOpen(true);
+                  try {
+                    const prof = await userService.getMyProfile();
+                    if (Array.isArray(prof?.addresses)) setSavedAddresses(prof.addresses);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-blue-600" />
+                <span>Đổi địa chỉ giao</span>
+              </button>
+            )}
           {order.orderStatus !== 'CANCELLED' && (
             <button
               type="button"
@@ -478,7 +529,200 @@ export const OrderDetailPage = () => {
             </div>
           ))}
         </div>
+
+        <div className="mt-4 rounded-2xl bg-slate-50 border border-slate-200/80 px-4 py-3 text-[11px] text-slate-600 flex items-center gap-2">
+          <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
+          <span>
+            <strong>Chính sách Đổi trả &amp; Bảo hành:</strong> Hỗ trợ đổi/trả thiết bị trong vòng <strong>30 ngày</strong> kể từ ngày nhận máy (theo thẩm định tình trạng thực tế của chi nhánh) và bảo hành chính hãng <strong>12 tháng</strong> theo Serial/IMEI.
+          </span>
+        </div>
       </div>
+
+      {cancelModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !cancelling && setCancelModalOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setCancelling(true);
+              setCancelError('');
+              try {
+                const updated = await orderService.cancelMyOrder(order._id || order.id, cancelReason.trim());
+                setOrder((prev) => ({
+                  ...prev,
+                  ...updated,
+                  orderStatus: 'CANCELLED'
+                }));
+                setCancelModalOpen(false);
+                setSupportBanner('Đã hủy đơn hàng thành công và hoàn trả giữ chỗ tồn kho.');
+              } catch (err) {
+                setCancelError(
+                  err?.response?.data?.error?.message ||
+                    err?.response?.data?.message ||
+                    'Không thể hủy đơn hàng này.'
+                );
+              } finally {
+                setCancelling(false);
+              }
+            }}
+            className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-sm font-bold text-slate-900">Xác nhận hủy đơn hàng {order.orderCode}</h3>
+            <p className="text-xs text-slate-500">
+              Đơn hàng đang ở trạng thái Chờ xử lý (PENDING). Sau khi hủy, hệ thống sẽ hoàn trả giữ chỗ tồn kho ngay lập tức.
+            </p>
+            {cancelError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+                {cancelError}
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">Lý do hủy đơn (tùy chọn)</label>
+              <textarea
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Ví dụ: Đổi ý mua phiên bản khác / Nhập nhầm địa chỉ..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-blue-600"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => setCancelModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={cancelling}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {cancelling ? 'Đang hủy...' : 'Xác nhận hủy đơn'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {addressModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !updatingAddr && setAddressModalOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setUpdatingAddr(true);
+              setAddrError('');
+              try {
+                const updated = await orderService.updateMyShippingAddress(order._id || order.id, addrForm);
+                setOrder((prev) => ({
+                  ...prev,
+                  shippingAddress: updated?.shippingAddress || addrForm,
+                  customerInfo: updated?.customerInfo || { ...prev.customerInfo, ...addrForm }
+                }));
+                setAddressModalOpen(false);
+                setSupportBanner('Đã cập nhật thông tin địa chỉ giao hàng thành công.');
+              } catch (err) {
+                setAddrError(
+                  err?.response?.data?.error?.message ||
+                    err?.response?.data?.message ||
+                    'Không thể cập nhật địa chỉ giao hàng.'
+                );
+              } finally {
+                setUpdatingAddr(false);
+              }
+            }}
+            className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-sm font-bold text-slate-900">Đổi địa chỉ giao hàng ({order.orderCode})</h3>
+            {savedAddresses.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-slate-500 uppercase">Chọn nhanh từ Sổ địa chỉ:</span>
+                <div className="flex flex-wrap gap-2">
+                  {savedAddresses.map((a, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() =>
+                        setAddrForm({
+                          fullName: a.fullName || '',
+                          phone: a.phone || '',
+                          address: a.address || ''
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-blue-500 bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                    >
+                      {a.label || a.fullName}: {a.address}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {addrError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+                {addrError}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Họ tên người nhận</label>
+                <input
+                  type="text"
+                  required
+                  value={addrForm.fullName}
+                  onChange={(e) => setAddrForm((p) => ({ ...p, fullName: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Số điện thoại</label>
+                <input
+                  type="tel"
+                  required
+                  value={addrForm.phone}
+                  onChange={(e) => setAddrForm((p) => ({ ...p, phone: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Địa chỉ giao hàng chi tiết</label>
+              <input
+                type="text"
+                required
+                value={addrForm.address}
+                onChange={(e) => setAddrForm((p) => ({ ...p, address: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={updatingAddr}
+                onClick={() => setAddressModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={updatingAddr}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {updatingAddr ? 'Đang lưu...' : 'Lưu địa chỉ mới'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Customer Review Section (UC-CUS-03) */}
       {['COMPLETED', 'PARTIALLY_RETURNED'].includes(order.orderStatus) && (

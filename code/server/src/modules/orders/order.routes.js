@@ -10,7 +10,9 @@ import {
   cancelOrderSchema,
   exchangeOrderSkuSchema,
   returnOrderSchema,
-  posExchangeOrderSchema
+  posExchangeOrderSchema,
+  cancelMyOrderSchema,
+  updateMyShippingAddressSchema
 } from './order.dto.js';
 import { validateDto } from '../../middlewares/validate.middleware.js';
 import { protect, optionalProtect } from '../../middlewares/auth.middleware.js';
@@ -57,6 +59,20 @@ router.get(
   OrderController.getMyOrderDetail
 );
 
+router.patch(
+  '/my-orders/:id/cancel',
+  protect,
+  validateDto(cancelMyOrderSchema),
+  OrderController.cancelMyOrder
+);
+
+router.patch(
+  '/my-orders/:id/shipping-address',
+  protect,
+  validateDto(updateMyShippingAddressSchema),
+  OrderController.updateMyShippingAddress
+);
+
 // 4. Quản lý/Nhân viên POS xem danh sách đơn hàng chi nhánh (scopeBranch)
 router.get(
   '/branch',
@@ -91,6 +107,14 @@ router.patch(
   authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER, USER_ROLES.STAFF),
   validateDto(dispatchOrderSchema),
   OrderController.dispatchOrder
+);
+
+// 6.0b. Chuyển đơn từ READY_FOR_SHIPPING -> SHIPPING (STAFF, BRANCH_MANAGER, SUPER_ADMIN)
+router.patch(
+  '/:id/ship',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER, USER_ROLES.STAFF),
+  OrderController.shipOrder
 );
 
 // 6.1. Bàn giao máy & Hoàn tất đơn hàng Click & Collect tại quầy (STAFF, BRANCH_MANAGER, SUPER_ADMIN)

@@ -3,6 +3,7 @@ import { Session } from './session.model.js';
 import { AppError } from '../../utils/appError.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS, AUDIT_SEVERITY } from '../audit/auditLog.model.js';
+import { sendResetPasswordEmail } from '../../utils/mailer.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -313,6 +314,14 @@ export class AuthService {
     await user.save({ validateBeforeSave: false });
     if (process.env.NODE_ENV !== 'test') {
       console.info(`[TechOne Auth] Reset Password Token for ${identifier}: /reset-password?token=${resetToken}`);
+    }
+
+    if (user.email) {
+      sendResetPasswordEmail({
+        to: user.email,
+        fullName: user.fullName,
+        resetToken
+      }).catch(() => {});
     }
 
     return {

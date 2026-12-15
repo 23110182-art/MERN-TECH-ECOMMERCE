@@ -15,6 +15,7 @@ import { SettlementService } from '../accounting/settlement.service.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { APPROVAL_THRESHOLDS } from '../approvals/approval.model.js';
+import { sendOrderConfirmationEmail } from '../../utils/mailer.js';
 
 export class OrderService {
   /**
@@ -536,6 +537,26 @@ export class OrderService {
       ).catch(() => {});
     }
 
+    // Gửi email xác nhận đơn hàng bất đồng bộ (không block luồng đặt hàng)
+    (async () => {
+      try {
+        let recipientEmail = shippingAddress?.email?.trim() || '';
+        if (!recipientEmail && customerUserId) {
+          const cus = await User.findById(customerUserId).select('email').lean();
+          recipientEmail = cus?.email || '';
+        }
+        if (recipientEmail) {
+          await sendOrderConfirmationEmail({
+            to: recipientEmail,
+            order,
+            branch: selectedBranch
+          });
+        }
+      } catch {
+        // ignore mail errors
+      }
+    })();
+
     return order;
   }
 
@@ -601,8 +622,47 @@ export class OrderService {
       .limit(limit)
       .lean();
 
+    const allSerialNumbers = Array.from(
+      new Set(
+        orders.flatMap((ord) =>
+          (ord.items || []).flatMap((it) =>
+            Array.isArray(it.serialsAssigned) ? it.serialsAssigned : []
+          )
+        )
+      )
+    );
+
+    const serialWarrantyMap = new Map();
+    if (allSerialNumbers.length > 0) {
+      const serialDocs = await Serial.find({ serialNumber: { $in: allSerialNumbers } })
+        .select('serialNumber status soldAt warrantyEndDate')
+        .lean();
+      for (const s of serialDocs) {
+        serialWarrantyMap.set(s.serialNumber, {
+          status: s.status,
+          soldAt: s.soldAt || null,
+          warrantyEndDate: s.warrantyEndDate || null
+        });
+      }
+    }
+
+    const enrichedOrders = orders.map((ord) => {
+      const serialWarranties = {};
+      for (const it of ord.items || []) {
+        for (const sn of it.serialsAssigned || []) {
+          if (serialWarrantyMap.has(sn)) {
+            serialWarranties[sn] = serialWarrantyMap.get(sn);
+          }
+        }
+      }
+      return {
+        ...ord,
+        serialWarranties
+      };
+    });
+
     return {
-      orders,
+      orders: enrichedOrders,
       total,
       page,
       limit,
@@ -1632,6 +1692,140 @@ export class OrderService {
       console.warn('Could not cancel order settlement:', settleErr.message);
     }
 
+    return order;
+  }
+
+  /**
+   * Chuyển trạng thái đơn giao tận nơi từ READY_FOR_SHIPPING -> SHIPPING
+   * Quyền: STAFF, BRANCH_MANAGER, SUPER_ADMIN
+   */
+  static async shipOrder(orderId, currentUser) {
+    const order = await Order.findById(orderId);
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (currentUser.role !== USER_ROLES.SUPER_ADMIN) {
+      const orderBranchId = order.branchId?.toString();
+      if (orderBranchId && orderBranchId !== currentUser.branchId?.toString()) {
+        throw new AppError('Bạn không có quyền thao tác đơn hàng thuộc chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
+      }
+    }
+
+    if (order.fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      throw new AppError('Đơn nhận tại cửa hàng không dùng trạng thái đang giao (SHIPPING).', 400, 'INVALID_FULFILLMENT_METHOD');
+    }
+
+    if (order.orderStatus !== ORDER_STATUS.READY_FOR_SHIPPING) {
+      throw new AppError(
+        `Chỉ có thể chuyển sang Đang giao khi đơn ở trạng thái READY_FOR_SHIPPING (hiện tại: ${order.orderStatus}).`,
+        400,
+        'INVALID_ORDER_STATUS'
+      );
+    }
+
+    order.orderStatus = ORDER_STATUS.SHIPPING;
+    await order.save();
+    return order;
+  }
+
+  /**
+   * Khách hàng đã đăng nhập tự hủy đơn khi đơn còn ở trạng thái PENDING
+   */
+  static async cancelMyOrder(orderId, payload = {}, currentUser) {
+    const ownerFilter = await OrderService.buildCustomerOwnershipFilter(currentUser.id);
+    const order = await Order.findOne({ $and: [{ _id: orderId }, ownerFilter] });
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng của bạn.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (order.orderStatus !== ORDER_STATUS.PENDING) {
+      throw new AppError(
+        'Chỉ có thể tự hủy đơn khi đơn đang ở trạng thái Chờ xử lý (PENDING). Vui lòng liên hệ chi nhánh để được hỗ trợ.',
+        400,
+        'CANNOT_CANCEL_NON_PENDING_ORDER'
+      );
+    }
+
+    // Hoàn lại số lượng giữ chỗ (Virtual Holding) về kho chi nhánh
+    for (const item of order.items || []) {
+      await BranchInventory.updateOne(
+        { branchId: order.branchId, productSkuId: item.productSkuId },
+        { $inc: { quantity: item.quantity } }
+      );
+    }
+
+    const baseReason = payload.reason || 'Khách hàng chủ động hủy đơn trên hệ thống';
+    const paidOnlineNote =
+      order.paymentStatus === PAYMENT_STATUS.PAID && order.paymentMethod !== PAYMENT_METHODS.CASH
+        ? ' (Đã thanh toán trực tuyến — chờ kế toán hoàn tiền)'
+        : '';
+
+    order.orderStatus = ORDER_STATUS.CANCELLED;
+    order.cancellationReason = `${baseReason}${paidOnlineNote}`;
+    order.cancelledBy = currentUser.id || currentUser._id;
+    order.cancelledAt = new Date();
+    await order.save();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.ORDER_CANCEL,
+      target: {
+        model: 'Order',
+        entityId: order._id,
+        code: order.orderCode,
+        name: `Khách tự hủy đơn ${order.orderCode}`
+      },
+      changes: {
+        before: { orderStatus: ORDER_STATUS.PENDING },
+        after: { orderStatus: ORDER_STATUS.CANCELLED }
+      },
+      context: {
+        reason: order.cancellationReason,
+        notes: 'Khách hàng tự hủy đơn PENDING và hoàn trả giữ chỗ tồn kho'
+      }
+    });
+
+    return order;
+  }
+
+  /**
+   * Khách hàng đã đăng nhập đổi địa chỉ giao hàng khi đơn DELIVERY còn PENDING hoặc PROCESSING
+   */
+  static async updateMyShippingAddress(orderId, payload, currentUser) {
+    const ownerFilter = await OrderService.buildCustomerOwnershipFilter(currentUser.id);
+    const order = await Order.findOne({ $and: [{ _id: orderId }, ownerFilter] });
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng của bạn.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (order.fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      throw new AppError('Đơn nhận tại cửa hàng (Click & Collect) không hỗ trợ đổi địa chỉ giao hàng.', 400, 'INVALID_FULFILLMENT_METHOD');
+    }
+
+    if (![ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING].includes(order.orderStatus)) {
+      throw new AppError(
+        'Chỉ có thể đổi địa chỉ giao hàng khi đơn chưa xuất kho (PENDING hoặc PROCESSING).',
+        400,
+        'CANNOT_UPDATE_SHIPPING_ADDRESS'
+      );
+    }
+
+    order.shippingAddress = {
+      fullName: payload.fullName,
+      phone: payload.phone,
+      address: payload.address,
+      lat: typeof payload.lat === 'number' ? payload.lat : null,
+      lng: typeof payload.lng === 'number' ? payload.lng : null
+    };
+    order.customerInfo = {
+      ...(order.customerInfo || {}),
+      fullName: payload.fullName,
+      phone: payload.phone,
+      address: payload.address
+    };
+
+    await order.save();
     return order;
   }
 
