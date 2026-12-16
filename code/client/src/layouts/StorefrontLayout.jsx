@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Outlet, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useSelector, useDispatch } from 'react-redux';
 import {
@@ -52,8 +52,32 @@ export const StorefrontLayout = () => {
   const [branches, setBranches] = useState([]);
   const [selectedBranch, setSelectedBranch] = useState(null);
   const [categories, setCategories] = useState([]);
+  const [isMegaMenuOpen, setIsMegaMenuOpen] = useState(false);
+  const [activeRootCatId, setActiveRootCatId] = useState('');
+  const megaMenuRef = useRef(null);
   const [isBranchDropdownOpen, setIsBranchDropdownOpen] = useState(false);
   const [activeHeaderMapBranch, setActiveHeaderMapBranch] = useState(null);
+
+  const { rootCategories, subCategoriesByParent } = useMemo(() => {
+    const roots = categories.filter((c) => !c.parentId);
+    const map = new Map();
+    categories.forEach((c) => {
+      if (c.parentId) {
+        const pId = typeof c.parentId === 'object' ? String(c.parentId._id || '') : String(c.parentId);
+        if (!map.has(pId)) map.set(pId, []);
+        map.get(pId).push(c);
+      }
+    });
+    return {
+      rootCategories: roots.length > 0 ? roots : categories,
+      subCategoriesByParent: map
+    };
+  }, [categories]);
+
+  const activeMegaRoot = useMemo(() => {
+    if (rootCategories.length === 0) return null;
+    return rootCategories.find((c) => String(c._id) === String(activeRootCatId)) || rootCategories[0];
+  }, [rootCategories, activeRootCatId]);
 
   const { userCoords, loading: geoLoading, requestLocation } = useUserLocation(true);
 
@@ -86,6 +110,9 @@ export const StorefrontLayout = () => {
   const hasMoved = useRef(false);
   const syncedUserIdRef = useRef(null);
   const lastCartSnapshotRef = useRef('');
+  const userPickedBranchRef = useRef(
+    typeof window !== 'undefined' && Boolean(localStorage.getItem('techone_selected_branch'))
+  );
 
   const toCartSnapshot = (list = []) =>
     JSON.stringify(
@@ -211,14 +238,17 @@ export const StorefrontLayout = () => {
         branchService.getBranches(),
         categoryService.getCategories(),
       ]);
-      setBranches(branchList);
-      if (branchList.length > 0) {
-        let initialBranch = branchList[0];
+      const retailBranches = (Array.isArray(branchList) ? branchList : []).filter(
+        (b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ' && b.isActive !== false
+      );
+      setBranches(retailBranches);
+      if (retailBranches.length > 0) {
+        let initialBranch = retailBranches[0];
         try {
           const saved = localStorage.getItem('techone_selected_branch');
           if (saved) {
-            const parsed = JSON.parse(saved);
-            const found = branchList.find((b) => b._id === parsed._id);
+            const parsed = saved.startsWith('{') ? JSON.parse(saved) : { _id: saved };
+            const found = retailBranches.find((b) => b._id === parsed._id);
             if (found) initialBranch = found;
           }
         } catch {
@@ -268,12 +298,48 @@ export const StorefrontLayout = () => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target)) {
         setIsSuggestOpen(false);
       }
+      if (megaMenuRef.current && !megaMenuRef.current.contains(e.target)) {
+        setIsMegaMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    const onBranchChanged = (e) => {
+      if (e?.detail?._id) {
+        setSelectedBranch(e.detail);
+      }
+    };
+    window.addEventListener('techone-branch-changed', onBranchChanged);
+    return () => window.removeEventListener('techone-branch-changed', onBranchChanged);
+  }, []);
+
+  useEffect(() => {
+    if (userPickedBranchRef.current || !userCoords || sortedBranches.length === 0) return;
+    const nearest = sortedBranches[0];
+    if (!nearest || nearest.distanceKm === null) return;
+    if (String(selectedBranch?._id) === String(nearest._id)) return;
+
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setSelectedBranch(nearest);
+      try {
+        localStorage.setItem('techone_selected_branch', JSON.stringify(nearest));
+        window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: nearest }));
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userCoords, sortedBranches, selectedBranch?._id]);
+
   const handleSelectBranch = (branch) => {
+    userPickedBranchRef.current = true;
     setSelectedBranch(branch);
     setIsBranchDropdownOpen(false);
     try {
@@ -731,84 +797,182 @@ export const StorefrontLayout = () => {
           </div>
         )}
 
-        {/* 3. NAVIGATION BAR (FIGMA #11:1123) */}
-        <nav className="border-t border-slate-100 bg-white relative group">
-          <div className="max-w-7xl mx-auto px-4 md:px-12 relative flex items-center">
-            {/* Scroll Left Button */}
-            {canScrollLeft && (
-              <div className="absolute left-2 md:left-6 z-20 flex items-center h-full pr-4 bg-gradient-to-r from-white via-white/95 to-transparent">
-                <button
-                  type="button"
-                  onClick={() => handleNavScroll('left')}
-                  className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-400 flex items-center justify-center shadow-md transition-all cursor-pointer hover:scale-110 active:scale-95"
-                  title="Cuộn sang trái"
-                  aria-label="Cuộn sang trái"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {/* Scrollable Categories List with Mouse Drag */}
+        {/* 3. NAVIGATION BAR (2-Tier Mega Menu + Root Categories + Pinned Tracking Links) */}
+        <nav className="border-t border-slate-100 bg-white relative">
+          <div className="max-w-7xl mx-auto px-4 md:px-12 relative flex items-center justify-between gap-4">
+            {/* Left: 2-Tier Mega Menu Trigger */}
             <div
-              ref={navContainerRef}
-              onMouseDown={handleNavMouseDown}
-              onMouseMove={handleNavMouseMove}
-              onMouseUp={handleNavMouseUp}
-              onMouseLeave={handleNavMouseUp}
-              className="flex-1 flex items-center gap-6 overflow-x-auto scrollbar-none h-12 text-sm font-semibold text-slate-600 select-none scroll-smooth cursor-grab active:cursor-grabbing"
+              ref={megaMenuRef}
+              className="relative shrink-0"
+              onMouseLeave={() => setIsMegaMenuOpen(false)}
             >
-              <Link
-                to="/category/all"
-                className="flex items-center gap-2 text-blue-600 hover:text-blue-700 shrink-0 font-bold whitespace-nowrap"
+              <button
+                type="button"
+                onClick={() => setIsMegaMenuOpen((prev) => !prev)}
+                onMouseEnter={() => setIsMegaMenuOpen(true)}
+                className="flex items-center gap-2 text-blue-600 hover:text-blue-700 h-12 pr-3 font-bold text-sm whitespace-nowrap cursor-pointer"
               >
                 <span>☰</span>
                 <span>Danh mục sản phẩm</span>
-              </Link>
-              <div className="h-4 w-px bg-slate-200 shrink-0" />
-              {categories.map((cat) => (
-                <Link
-                  key={cat.slug}
-                  to={`/category/${cat.slug}`}
-                  className={`hover:text-blue-600 transition-colors shrink-0 whitespace-nowrap ${
-                    location.pathname.includes(`/category/${cat.slug}`) ? 'text-blue-600 font-bold' : ''
-                  }`}
-                >
-                  {cat.name.replace(' chính hãng', '').replace(' cao cấp', '')}
-                </Link>
-              ))}
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isMegaMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {isMegaMenuOpen && rootCategories.length > 0 && (
+                <div className="absolute left-0 top-full z-50 w-[560px] max-w-[92vw] bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden grid grid-cols-12">
+                  {/* Left: Root Categories */}
+                  <div className="col-span-5 bg-slate-50 border-r border-slate-200 py-2">
+                    <Link
+                      to="/category/all"
+                      onClick={() => setIsMegaMenuOpen(false)}
+                      className="flex items-center justify-between px-4 py-2.5 text-xs font-bold text-blue-600 hover:bg-blue-50 transition-colors"
+                    >
+                      <span>Tất cả sản phẩm</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </Link>
+                    {rootCategories.map((rootCat) => {
+                      const isActive = activeMegaRoot && String(activeMegaRoot._id) === String(rootCat._id);
+                      return (
+                        <Link
+                          key={rootCat._id || rootCat.slug}
+                          to={`/category/${rootCat.slug}`}
+                          onMouseEnter={() => setActiveRootCatId(rootCat._id)}
+                          onClick={() => setIsMegaMenuOpen(false)}
+                          className={`flex items-center justify-between px-4 py-2.5 text-xs font-semibold transition-colors ${
+                            isActive
+                              ? 'bg-white text-blue-600 font-bold border-l-2 border-blue-600'
+                              : 'text-slate-700 hover:bg-white hover:text-blue-600'
+                          }`}
+                        >
+                          <span className="truncate">
+                            {rootCat.name.replace(' chính hãng', '').replace(' cao cấp', '')}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-60" />
+                        </Link>
+                      );
+                    })}
+                  </div>
+
+                  {/* Right: Subcategories of Hovered Root */}
+                  <div className="col-span-7 p-4 flex flex-col justify-between bg-white">
+                    {activeMegaRoot ? (
+                      <>
+                        <div>
+                          <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-100">
+                            <span className="text-xs font-black text-slate-900 uppercase tracking-wide">
+                              {activeMegaRoot.name}
+                            </span>
+                            <Link
+                              to={`/category/${activeMegaRoot.slug}`}
+                              onClick={() => setIsMegaMenuOpen(false)}
+                              className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-0.5"
+                            >
+                              <span>Xem tất cả</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </Link>
+                          </div>
+
+                          {(subCategoriesByParent.get(String(activeMegaRoot._id)) || []).length > 0 ? (
+                            <div className="grid grid-cols-1 gap-1.5">
+                              {(subCategoriesByParent.get(String(activeMegaRoot._id)) || []).map((sub) => (
+                                <Link
+                                  key={sub._id || sub.slug}
+                                  to={`/category/${sub.slug}`}
+                                  onClick={() => setIsMegaMenuOpen(false)}
+                                  className="px-3 py-2 rounded-xl text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-600 transition-colors flex items-center justify-between"
+                                >
+                                  <span>{sub.name}</span>
+                                  <ArrowRight className="w-3 h-3 opacity-50" />
+                                </Link>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-slate-500 py-4">
+                              Khám phá toàn bộ sản phẩm thuộc danh mục {activeMegaRoot.name}.
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="h-4 w-px bg-slate-200 shrink-0 hidden sm:block" />
+
+            {/* Middle: Scrollable Root Categories Only */}
+            <div className="flex-1 min-w-0 relative flex items-center">
+              {canScrollLeft && (
+                <div className="absolute left-0 z-20 flex items-center h-full pr-4 bg-gradient-to-r from-white via-white/95 to-transparent">
+                  <button
+                    type="button"
+                    onClick={() => handleNavScroll('left')}
+                    className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-400 flex items-center justify-center shadow-md transition-all cursor-pointer"
+                    title="Cuộn sang trái"
+                    aria-label="Cuộn sang trái"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div
+                ref={navContainerRef}
+                onMouseDown={handleNavMouseDown}
+                onMouseMove={handleNavMouseMove}
+                onMouseUp={handleNavMouseUp}
+                onMouseLeave={handleNavMouseUp}
+                className="flex-1 flex items-center gap-5 overflow-x-auto scrollbar-none h-12 text-sm font-semibold text-slate-600 select-none scroll-smooth cursor-grab active:cursor-grabbing"
+              >
+                {rootCategories.map((cat) => (
+                  <Link
+                    key={cat.slug}
+                    to={`/category/${cat.slug}`}
+                    className={`hover:text-blue-600 transition-colors shrink-0 whitespace-nowrap ${
+                      location.pathname.includes(`/category/${cat.slug}`) ? 'text-blue-600 font-bold' : ''
+                    }`}
+                  >
+                    {cat.name.replace(' chính hãng', '').replace(' cao cấp', '')}
+                  </Link>
+                ))}
+              </div>
+
+              {canScrollRight && (
+                <div className="absolute right-0 z-20 flex items-center h-full pl-4 bg-gradient-to-l from-white via-white/95 to-transparent">
+                  <button
+                    type="button"
+                    onClick={() => handleNavScroll('right')}
+                    className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-400 flex items-center justify-center shadow-md transition-all cursor-pointer"
+                    title="Cuộn sang phải"
+                    aria-label="Cuộn sang phải"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Right: Pinned Utility Links (Always Visible!) */}
+            <div className="hidden md:flex items-center gap-4 shrink-0 pl-3 border-l border-slate-200 h-6 text-xs font-semibold">
               <Link
                 to="/order-tracking"
-                className={`hover:text-blue-600 transition-colors shrink-0 text-slate-500 font-medium whitespace-nowrap ${
-                  location.pathname === '/order-tracking' ? 'text-blue-600 font-bold' : ''
+                className={`inline-flex items-center gap-1.5 hover:text-blue-600 transition-colors whitespace-nowrap ${
+                  location.pathname === '/order-tracking' ? 'text-blue-600 font-bold' : 'text-slate-600'
                 }`}
               >
-                Tra cứu đơn hàng
+                <Truck className="w-3.5 h-3.5 text-blue-600" />
+                <span>Tra cứu đơn hàng</span>
               </Link>
               <Link
                 to="/warranty-check"
-                className={`hover:text-blue-600 transition-colors shrink-0 text-slate-500 font-medium whitespace-nowrap ${
-                  location.pathname === '/warranty-check' ? 'text-blue-600 font-bold' : ''
+                className={`inline-flex items-center gap-1.5 hover:text-blue-600 transition-colors whitespace-nowrap ${
+                  location.pathname === '/warranty-check' ? 'text-blue-600 font-bold' : 'text-slate-600'
                 }`}
               >
-                Tra cứu bảo hành
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Tra cứu bảo hành</span>
               </Link>
             </div>
-
-            {/* Scroll Right Button */}
-            {canScrollRight && (
-              <div className="absolute right-2 md:right-6 z-20 flex items-center h-full pl-4 bg-gradient-to-l from-white via-white/95 to-transparent">
-                <button
-                  type="button"
-                  onClick={() => handleNavScroll('right')}
-                  className="w-7 h-7 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-400 flex items-center justify-center shadow-md transition-all cursor-pointer hover:scale-110 active:scale-95"
-                  title="Cuộn sang phải"
-                  aria-label="Cuộn sang phải"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
           </div>
         </nav>
       </header>
@@ -891,8 +1055,8 @@ export const StorefrontLayout = () => {
             <h5 className="text-white font-bold text-sm mb-4">Sản phẩm</h5>
             <ul className="space-y-2.5 text-sm text-slate-400">
               <li><Link to="/category/laptop" className="hover:text-white transition-colors">Laptop AI & Gaming</Link></li>
-              <li><Link to="/category/smartphone" className="hover:text-white transition-colors">Điện thoại Flagship</Link></li>
-              <li><Link to="/category/linh-kien" className="hover:text-white transition-colors">Linh kiện PC & CPU</Link></li>
+              <li><Link to="/category/dien-thoai-tablet" className="hover:text-white transition-colors">Điện thoại &amp; Tablet</Link></li>
+              <li><Link to="/category/am-thanh" className="hover:text-white transition-colors">Âm thanh &amp; Tai nghe Hi-Res</Link></li>
               <li><Link to="/category/phu-kien" className="hover:text-white transition-colors">Phụ kiện & Gaming Gear</Link></li>
               <li><Link to="/category/man-hinh" className="hover:text-white transition-colors">Màn hình OLED 2K/4K</Link></li>
             </ul>

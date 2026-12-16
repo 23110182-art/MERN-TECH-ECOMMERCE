@@ -27,6 +27,17 @@ const STATUS_MAP = {
 
 const formatVND = (v) => `${Number(v || 0).toLocaleString('vi-VN')} ₫`;
 
+const formatWarrantyDate = (rawValue) => {
+  if (!rawValue) return '—';
+  const str = String(rawValue).trim();
+  if (!str) return '—';
+  // Nếu đã là chuỗi DD/MM/YYYY từ normalizeWarrantyResult hoặc nhãn chữ thì giữ nguyên
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(str)) return str;
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str;
+  return parsed.toLocaleDateString('vi-VN');
+};
+
 export const WarrantyResultCard = ({ data, onApproveQuotation }) => {
   const [selectedTicketForPrint, setSelectedTicketForPrint] = useState(null);
   const [approvingCode, setApprovingCode] = useState('');
@@ -110,7 +121,7 @@ export const WarrantyResultCard = ({ data, onApproveQuotation }) => {
                 <Calendar className="w-3.5 h-3.5 text-slate-400" /> Ngày bán kích hoạt:
               </span>
               <span className="font-bold text-slate-900">
-                {data.saleDate ? new Date(data.saleDate).toLocaleDateString('vi-VN') : '—'}
+                {formatWarrantyDate(data.soldAt || data.saleDate)}
               </span>
             </div>
 
@@ -119,7 +130,7 @@ export const WarrantyResultCard = ({ data, onApproveQuotation }) => {
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-400" /> Ngày hết hạn:
               </span>
               <span className="font-bold text-slate-900">
-                {data.warrantyEndDate ? new Date(data.warrantyEndDate).toLocaleDateString('vi-VN') : '—'}
+                {formatWarrantyDate(data.warrantyExpiresAt || data.warrantyEndDate)}
               </span>
             </div>
 

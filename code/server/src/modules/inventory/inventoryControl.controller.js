@@ -86,6 +86,15 @@ export class InventoryControlController {
     });
   });
 
+  static cancelTransferRequest = catchAsync(async (req, res) => {
+    const requestDoc = await InventoryControlService.cancelTransferRequest(req.params.id, req.body, req.user);
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã hủy yêu cầu xin cấp hàng',
+      data: { request: requestDoc }
+    });
+  });
+
   // RMA Outbound (UC-BM-06)
   static getDefectiveSerials = catchAsync(async (req, res) => {
     const targetBranchId = req.scopedBranchId || req.query.branchId || req.user.branchId;
@@ -112,6 +121,24 @@ export class InventoryControlController {
       statusCode: 201,
       message: 'Đã lập phiếu xuất lô hàng lỗi RMA thành công',
       data: { rmaOutbound: rma }
+    });
+  });
+
+  static completeRmaOutbound = catchAsync(async (req, res) => {
+    const rma = await InventoryControlService.completeRmaOutbound(req.params.id, req.body, req.user);
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã xác nhận hoàn tất xử lý lô RMA thành công',
+      data: { rmaOutbound: rma }
+    });
+  });
+
+  static markSerialDefective = catchAsync(async (req, res) => {
+    const serial = await InventoryControlService.markSerialDefective(req.body, req.user);
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã báo hỏng máy tại kho và tách khỏi tồn bán',
+      data: { serial }
     });
   });
 }

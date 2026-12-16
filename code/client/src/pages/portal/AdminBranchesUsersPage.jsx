@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSelector } from 'react-redux';
 import { Store, ShieldCheck, Users, UserPlus } from 'lucide-react';
 import BranchListCardGrid from '../../features/branches/components/BranchListCardGrid';
 import BranchFormModal from '../../features/branches/components/BranchFormModal';
@@ -8,6 +9,8 @@ import { branchService } from '../../features/branches/services/branchService.js
 import { userService } from '../../features/users/services/userService.js';
 
 export const AdminBranchesUsersPage = () => {
+  const authUser = useSelector((state) => state.auth?.user);
+  const currentUserId = authUser?._id || authUser?.id || '';
   const [activeTab, setActiveTab] = useState('BRANCHES'); // 'BRANCHES' | 'USERS'
   const [branches, setBranches] = useState([]);
   const [users, setUsers] = useState([]);
@@ -143,6 +146,11 @@ export const AdminBranchesUsersPage = () => {
     }
   };
 
+  const handleResetUserPassword = async (userId, newPassword) => {
+    await userService.updateUser(userId, { password: newPassword });
+    showToast('success', 'Đã cấp lại mật khẩu mới cho tài khoản thành công!');
+  };
+
   return (
     <div className="space-y-5 select-none font-sans text-slate-100">
       {/* Header */}
@@ -150,13 +158,13 @@ export const AdminBranchesUsersPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <ShieldCheck className="w-4 h-4" />
-            <span>Trụ Sở Chính • HQ Administration</span>
+            <span>Quản Trị Hệ Thống Toàn Chuỗi</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Quản Lý Mạng Lưới Chi Nhánh &amp; Phân Quyền RBAC
+            Chi Nhánh &amp; Phân Quyền
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Cấu hình Kho Trung Tâm (BR-HQ), tọa độ GeoJSON chi nhánh bán lẻ và kiểm soát vai trò SUPER_ADMIN, BRANCH_MANAGER, STAFF, CUSTOMER
+            Quản lý thông tin cửa hàng, chỉ tiêu doanh thu, vị trí giao hàng và phân quyền tài khoản nhân sự toàn chuỗi
           </p>
         </div>
 
@@ -239,9 +247,11 @@ export const AdminBranchesUsersPage = () => {
         <UserRbacTable
           users={users}
           branches={branches}
+          currentUserId={currentUserId}
           onUpdateUserRole={handleUpdateUserRole}
           onUpdateUserBranch={handleUpdateUserBranch}
           onToggleUserActive={handleToggleUserActive}
+          onResetUserPassword={handleResetUserPassword}
         />
       )}
 

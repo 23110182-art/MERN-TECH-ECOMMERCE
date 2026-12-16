@@ -1,11 +1,8 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { BranchExpense, EXPENSE_STATUS } from './branchExpense.model.js';
-import { CommissionRule, COMMISSION_RULE_TYPES } from './commissionRule.model.js';
+import { BranchExpense, EXPENSE_CATEGORIES, EXPENSE_STATUS } from './branchExpense.model.js';
 import { Branch } from '../branches/branch.model.js';
-import { Category } from '../categories/category.model.js';
-import { Product } from '../products/product.model.js';
-import { Order, ORDER_STATUS, ORDER_TYPES } from '../orders/order.model.js';
+import { Order, ORDER_STATUS, ORDER_TYPES, PAYMENT_STATUS } from '../orders/order.model.js';
 import { PosShift, VOUCHER_TYPES } from '../shifts/posShift.model.js';
 import { User, USER_ROLES } from '../users/user.model.js';
 import {
@@ -19,12 +16,15 @@ import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { AppError } from '../../utils/appError.js';
 
-const PNL_ORDER_STATUSES = [
-  ORDER_STATUS.COMPLETED,
-  ORDER_STATUS.PARTIALLY_RETURNED,
-  ORDER_STATUS.PROCESSING,
-  ORDER_STATUS.READY_FOR_SHIPPING
-];
+const PNL_REVENUE_MATCH = {
+  $or: [
+    { orderStatus: { $in: [ORDER_STATUS.COMPLETED, ORDER_STATUS.PARTIALLY_RETURNED] } },
+    {
+      paymentStatus: PAYMENT_STATUS.PAID,
+      orderStatus: { $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED] }
+    }
+  ]
+};
 
 export class HqFinanceService {
   static generateExpenseCode() {
@@ -58,6 +58,14 @@ export class HqFinanceService {
   // 1. CHI PHÍ VẬN HÀNH CHI NHÁNH & PHÊ DUYỆT TỐI CAO (UC-HQ-08 & UC-HQ-09)
   // ==========================================
   static async createExpense(dto, currentUser) {
+    const items = dto.items;
+    const totalAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
+    const categories = new Set(items.map((item) => item.category));
+    const category = categories.size === 1 ? items[0].category : EXPENSE_CATEGORIES.MIXED;
+    const description = items.length === 1
+      ? items[0].description
+      : items.map((item) => `${item.category}: ${item.description}`).join(' | ');
+
     if (
       currentUser.role === USER_ROLES.BRANCH_MANAGER &&
       currentUser.branchId &&
@@ -77,7 +85,7 @@ export class HqFinanceService {
 
     const requiresExecutiveApproval =
       currentUser.role !== USER_ROLES.SUPER_ADMIN &&
-      Number(dto.amount) >= APPROVAL_THRESHOLDS.EXECUTIVE_EXPENSE_VND;
+      totalAmount >= APPROVAL_THRESHOLDS.EXECUTIVE_EXPENSE_VND;
 
     const status = requiresExecutiveApproval
       ? EXPENSE_STATUS.PENDING_EXECUTIVE
@@ -87,9 +95,10 @@ export class HqFinanceService {
       expenseCode: this.generateExpenseCode(),
       branchId: branch._id,
       monthKey: dto.monthKey,
-      category: dto.category,
-      amount: dto.amount,
-      description: dto.description,
+      category,
+      items,
+      amount: totalAmount,
+      description,
       status,
       createdBy: {
         userId: currentUser.id,
@@ -130,12 +139,13 @@ export class HqFinanceService {
         targetModel: 'BranchExpense',
         targetId: expense._id,
         targetCode: expense.expenseCode,
-        estimatedAmount: expense.amount,
-        reason: dto.description,
+        estimatedAmount: totalAmount,
+        reason: `Phiếu gồm ${items.length} khoản OPEX: ${items.map((item) => item.category).join(', ')}`,
         payload: {
           category: expense.category,
+          items,
           monthKey: expense.monthKey,
-          amount: expense.amount
+          amount: totalAmount
         }
       });
     }
@@ -147,10 +157,10 @@ export class HqFinanceService {
         model: 'BranchExpense',
         entityId: expense._id,
         code: expense.expenseCode,
-        name: `${branch.branchCode} - ${expense.category}`
+        name: `${branch.branchCode} - OPEX (${items.length} khoản)`
       },
       changes: {
-        after: { amount: expense.amount, status: expense.status, monthKey: expense.monthKey }
+        after: { amount: totalAmount, items, status: expense.status, monthKey: expense.monthKey }
       },
       context: {
         notes: requiresExecutiveApproval
@@ -182,235 +192,89 @@ export class HqFinanceService {
     return { expenses, total: expenses.length };
   }
 
-  static async reviewExpense(expenseId, { status, reviewNote = '' }, currentUser) {
-    const expense = await BranchExpense.findById(expenseId);
-    if (!expense) {
-      throw new AppError('Không tìm thấy phiếu chi phí.', 404, 'EXPENSE_NOT_FOUND');
-    }
-    if (expense.status !== EXPENSE_STATUS.PENDING_EXECUTIVE) {
-      throw new AppError('Phiếu chi phí đã được xử lý trước đó.', 400, 'EXPENSE_ALREADY_REVIEWED');
-    }
-
-    expense.status = status;
-    expense.reviewedBy = {
-      userId: currentUser.id,
-      fullName: currentUser.fullName || 'Quản trị viên HQ'
-    };
-    expense.reviewedAt = new Date();
-    expense.reviewNote = reviewNote;
-    await expense.save();
-
-    // Đồng bộ ApprovalRequest liên quan (nếu có)
-    await ApprovalRequest.updateMany(
-      {
-        targetModel: 'BranchExpense',
-        targetId: expense._id,
-        status: APPROVAL_STATUS.PENDING
-      },
-      {
-        $set: {
-          status: status === EXPENSE_STATUS.APPROVED ? APPROVAL_STATUS.APPROVED : APPROVAL_STATUS.REJECTED,
-          reviewedBy: expense.reviewedBy,
-          reviewedAt: expense.reviewedAt,
-          reviewNote: reviewNote || `Executive ${status}`
-        }
-      }
-    );
-
-    AuditLogService.record({
-      actor: currentUser,
-      action: AUDIT_ACTIONS.EXPENSE_REVIEW,
-      target: {
-        model: 'BranchExpense',
-        entityId: expense._id,
-        code: expense.expenseCode,
-        name: `${expense.category} (${expense.monthKey})`
-      },
-      changes: {
-        before: { status: EXPENSE_STATUS.PENDING_EXECUTIVE },
-        after: { status: expense.status, reviewNote }
-      }
-    });
-
-    return expense;
-  }
-
   // ==========================================
-  // 2. QUY TẮC HOA HỒNG TOÀN CHUỖI (UC-HQ-10)
+  // 2. HOA HỒNG THEO DOANH THU THUẦN TỪNG NHÂN VIÊN
   // ==========================================
-  static async getCommissionRules() {
-    const rules = await CommissionRule.find()
-      .populate('categoryId', 'name slug')
-      .sort({ categoryId: -1, createdAt: -1 })
-      .lean();
-    return { rules, total: rules.length };
-  }
-
-  static async createCommissionRule(dto, currentUser) {
-    if (dto.categoryId) {
-      const cat = await Category.findById(dto.categoryId).lean();
-      if (!cat) {
-        throw new AppError('Không tìm thấy danh mục sản phẩm.', 404, 'CATEGORY_NOT_FOUND');
-      }
-    }
-
-    const rule = await CommissionRule.create({
-      name: dto.name,
-      categoryId: dto.categoryId || null,
-      ruleType: dto.ruleType,
-      value: dto.value,
-      isActive: dto.isActive !== false,
-      updatedBy: {
-        userId: currentUser.id,
-        fullName: currentUser.fullName || 'Quản trị viên HQ'
-      }
-    });
-
-    AuditLogService.record({
-      actor: currentUser,
-      action: AUDIT_ACTIONS.COMMISSION_RULE_CHANGE,
-      target: {
-        model: 'CommissionRule',
-        entityId: rule._id,
-        name: rule.name
-      },
-      changes: {
-        after: {
-          ruleType: rule.ruleType,
-          value: rule.value,
-          categoryId: rule.categoryId,
-          isActive: rule.isActive
-        }
-      }
-    });
-
-    return rule;
-  }
-
-  static async toggleCommissionRule(ruleId, isActive, currentUser) {
-    const rule = await CommissionRule.findByIdAndUpdate(
-      ruleId,
-      {
-        $set: {
-          isActive,
-          updatedBy: {
-            userId: currentUser.id,
-            fullName: currentUser.fullName || 'Quản trị viên HQ'
-          }
-        }
-      },
-      { new: true }
-    ).lean();
-
-    if (!rule) {
-      throw new AppError('Không tìm thấy quy tắc hoa hồng.', 404, 'RULE_NOT_FOUND');
-    }
-
-    AuditLogService.record({
-      actor: currentUser,
-      action: AUDIT_ACTIONS.COMMISSION_RULE_CHANGE,
-      target: {
-        model: 'CommissionRule',
-        entityId: rule._id,
-        name: rule.name
-      },
-      changes: { after: { isActive: rule.isActive } }
-    });
-
-    return rule;
-  }
-
-  static computeItemCommission(item, productCategoryId, rulesByCategory, defaultRule) {
-    const keptQty = Math.max(0, Number(item.quantity || 0) - Number(item.returnedQuantity || 0));
-    if (keptQty <= 0) return 0;
-
-    const specificRule = productCategoryId ? rulesByCategory.get(String(productCategoryId)) : null;
-    const rule = specificRule || defaultRule;
-    if (!rule) return 0;
-
-    if (rule.ruleType === COMMISSION_RULE_TYPES.FIXED_PER_UNIT) {
-      return keptQty * Number(rule.value || 0);
-    }
-    const keptRevenue = keptQty * Number(item.unitPrice || 0);
-    return Math.round((keptRevenue * Number(rule.value || 0)) / 100);
-  }
-
   static async calculateCommissionReport({ startDate, endDate, branchId } = {}) {
     const { start, end } = this.resolvePeriod(startDate, endDate);
     const orderFilter = {
       createdAt: { $gte: start, $lte: end },
       orderStatus: { $in: [ORDER_STATUS.COMPLETED, ORDER_STATUS.PARTIALLY_RETURNED] },
+      paymentStatus: PAYMENT_STATUS.PAID,
       staffId: { $ne: null }
     };
     if (branchId && branchId !== 'ALL' && mongoose.Types.ObjectId.isValid(branchId)) {
       orderFilter.branchId = new mongoose.Types.ObjectId(branchId);
     }
 
-    const [orders, activeRules] = await Promise.all([
-      Order.find(orderFilter).select('branchId staffId items').lean(),
-      CommissionRule.find({ isActive: true }).sort({ updatedAt: -1 }).lean()
-    ]);
-
-    const rulesByCategory = new Map();
-    let defaultRule = null;
-    for (const r of activeRules) {
-      if (!r.categoryId) {
-        if (!defaultRule) defaultRule = r;
-      } else if (!rulesByCategory.has(String(r.categoryId))) {
-        rulesByCategory.set(String(r.categoryId), r);
-      }
-    }
-
-    const productIds = Array.from(
-      new Set(orders.flatMap((o) => (o.items || []).map((it) => String(it.productId))))
-    );
+    const orders = await Order.find(orderFilter).select('branchId staffId items totalAmount refundedAmount').lean();
     const staffIds = Array.from(new Set(orders.map((o) => String(o.staffId)).filter(Boolean)));
 
-    const [products, staffUsers, branches] = await Promise.all([
-      productIds.length
-        ? Product.find({ _id: { $in: productIds } }).select('categoryId').lean()
-        : [],
+    const [staffUsers, branches] = await Promise.all([
       staffIds.length
-        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId').lean()
+        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId commissionRate').lean()
         : [],
       Branch.find().select('branchCode name').lean()
     ]);
 
-    const prodCatMap = new Map(products.map((p) => [p._id.toString(), p.categoryId]));
     const staffMap = new Map(staffUsers.map((u) => [u._id.toString(), u]));
     const branchMap = new Map(branches.map((b) => [b._id.toString(), b]));
 
     const byStaff = new Map();
-    const byBranch = new Map();
-    let totalCommission = 0;
+    const byStaffBranchRevenue = new Map();
 
     for (const ord of orders) {
-      let ordCommission = 0;
-      let ordNetRev = 0;
-      for (const it of ord.items || []) {
+      const keptGross = (ord.items || []).reduce((sum, it) => {
         const keptQty = Math.max(0, Number(it.quantity || 0) - Number(it.returnedQuantity || 0));
-        ordNetRev += keptQty * Number(it.unitPrice || 0);
-        const catId = prodCatMap.get(String(it.productId));
-        ordCommission += this.computeItemCommission(it, catId, rulesByCategory, defaultRule);
-      }
-      totalCommission += ordCommission;
+        return sum + keptQty * Number(it.unitPrice || 0);
+      }, 0);
+      const ordNetRev = keptGross > 0
+        ? Math.max(0, Number(ord.totalAmount || 0) - Number(ord.refundedAmount || 0))
+        : 0;
 
       const sKey = String(ord.staffId);
+      const staffRate = Number(staffMap.get(sKey)?.commissionRate ?? 0.5);
       const staffRec = byStaff.get(sKey) || {
         staffId: ord.staffId,
         fullName: staffMap.get(sKey)?.fullName || 'Nhân viên POS',
         branchCode: branchMap.get(String(ord.branchId))?.branchCode || '',
         ordersCount: 0,
         netRevenue: 0,
-        commissionAmount: 0
+        commissionAmount: 0,
+        commissionRate: staffRate
       };
       staffRec.ordersCount += 1;
       staffRec.netRevenue += ordNetRev;
-      staffRec.commissionAmount += ordCommission;
       byStaff.set(sKey, staffRec);
-
       const bKey = String(ord.branchId);
-      byBranch.set(bKey, (byBranch.get(bKey) || 0) + ordCommission);
+      const staffBranchRevenue = byStaffBranchRevenue.get(sKey) || new Map();
+      staffBranchRevenue.set(bKey, (staffBranchRevenue.get(bKey) || 0) + ordNetRev);
+      byStaffBranchRevenue.set(sKey, staffBranchRevenue);
+    }
+
+    const byBranch = new Map();
+    const commissionByStaffBranch = [];
+    let totalCommission = 0;
+    for (const staffRec of byStaff.values()) {
+      staffRec.commissionAmount = Math.round((staffRec.netRevenue * staffRec.commissionRate) / 100);
+      totalCommission += staffRec.commissionAmount;
+      const branchRevenue = byStaffBranchRevenue.get(String(staffRec.staffId));
+      let allocatedCommission = 0;
+      const branchEntries = [...(branchRevenue || new Map()).entries()];
+      branchEntries.forEach(([branchKey, revenue], index) => {
+        const allocation = index === branchEntries.length - 1
+          ? staffRec.commissionAmount - allocatedCommission
+          : Math.round((staffRec.commissionAmount * revenue) / (staffRec.netRevenue || 1));
+        allocatedCommission += allocation;
+        byBranch.set(branchKey, (byBranch.get(branchKey) || 0) + allocation);
+        commissionByStaffBranch.push({
+          staffId: staffRec.staffId,
+          branchId: branchKey,
+          branchRevenue: revenue,
+          commissionAmount: allocation,
+          commissionRate: staffRec.commissionRate
+        });
+      });
     }
 
     return {
@@ -419,7 +283,8 @@ export class HqFinanceService {
       staffCommissions: Array.from(byStaff.values()).sort(
         (a, b) => b.commissionAmount - a.commissionAmount
       ),
-      commissionByBranchMap: byBranch
+      commissionByBranchMap: byBranch,
+      commissionByStaffBranch
     };
   }
 
@@ -427,53 +292,66 @@ export class HqFinanceService {
   // 3. HỢP NHẤT TÀI CHÍNH & BÁO CÁO P&L TOÀN CHUỖI (UC-HQ-08)
   // ==========================================
   static async getConsolidatedPnl({ startDate, endDate, branchId } = {}) {
-    const { start, end, monthKeys } = this.resolvePeriod(startDate, endDate);
+    const hasDateRange = Boolean(startDate || endDate);
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const resolvedPeriod = hasDateRange
+      ? this.resolvePeriod(startDate, endDate)
+      : { start: null, end: now, monthKeys: [] };
+    const { start, end, monthKeys } = resolvedPeriod;
 
-    const branchQuery = { isActive: true };
+    const branchQuery = {};
     if (branchId && branchId !== 'ALL' && mongoose.Types.ObjectId.isValid(branchId)) {
       branchQuery._id = new mongoose.Types.ObjectId(branchId);
     }
 
     const orderFilter = {
-      createdAt: { $gte: start, $lte: end },
-      orderStatus: { $in: PNL_ORDER_STATUSES },
+      ...(start || end ? { createdAt: { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) } } : {}),
+      ...PNL_REVENUE_MATCH,
       ...(branchId && branchId !== 'ALL' && mongoose.Types.ObjectId.isValid(branchId)
         ? { branchId: new mongoose.Types.ObjectId(branchId) }
         : {})
     };
 
     const expenseFilter = {
-      monthKey: { $in: monthKeys },
       status: EXPENSE_STATUS.APPROVED,
+      monthKey: hasDateRange ? { $in: monthKeys } : { $lte: currentMonthKey },
       ...(branchId && branchId !== 'ALL' && mongoose.Types.ObjectId.isValid(branchId)
         ? { branchId: new mongoose.Types.ObjectId(branchId) }
         : {})
     };
 
     const shiftFilter = {
-      openedAt: { $gte: start, $lte: end },
+      ...(start || end ? { openedAt: { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) } } : {}),
       ...(branchId && branchId !== 'ALL' && mongoose.Types.ObjectId.isValid(branchId)
         ? { branchId: new mongoose.Types.ObjectId(branchId) }
         : {})
     };
 
-    const [branches, orders, expenses, shifts, products, commissionReport] = await Promise.all([
+    const [branches, salesAgg, branchCogsAgg, expenses, shifts, commissionReport] = await Promise.all([
       Branch.find(branchQuery).sort({ isHeadquarter: 1, createdAt: 1 }).lean(),
-      Order.find(orderFilter)
-        .select('branchId orderType paymentMethod totalAmount refundedAmount items')
-        .lean(),
+      Order.aggregate([
+        { $match: orderFilter },
+        { $project: { branchId: 1, orderType: 1, paymentMethod: 1, totalAmount: 1, refundedAmount: 1 } },
+        { $addFields: { net: { $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }] } } },
+        { $group: { _id: { branchId: '$branchId', orderType: '$orderType', paymentMethod: '$paymentMethod' }, ordersCount: { $sum: 1 }, gross: { $sum: '$totalAmount' }, refund: { $sum: { $ifNull: ['$refundedAmount', 0] } }, net: { $sum: '$net' } } }
+      ]),
+      Order.aggregate([
+        { $match: orderFilter },
+        { $unwind: '$items' },
+        { $project: { branchId: 1, keptQuantity: { $max: [0, { $subtract: ['$items.quantity', { $ifNull: ['$items.returnedQuantity', 0] }] }] }, unitCost: { $ifNull: ['$items.costPrice', 0] } } },
+        { $group: { _id: '$branchId', cogs: { $sum: { $multiply: ['$keptQuantity', '$unitCost'] } }, cogsLines: { $sum: { $cond: [{ $gt: ['$keptQuantity', 0] }, 1, 0] } }, missingCostLines: { $sum: { $cond: [{ $and: [{ $gt: ['$keptQuantity', 0] }, { $lte: ['$unitCost', 0] }] }, 1, 0] } } } }
+      ]),
       BranchExpense.find(expenseFilter).select('branchId amount').lean(),
       PosShift.find(shiftFilter).select('branchId cashVouchers').lean(),
-      Product.find().select('skus._id skus.costPrice').lean(),
-      this.calculateCommissionReport({ startDate: start, endDate: end, branchId })
+      this.calculateCommissionReport({ startDate: start || new Date(0), endDate: end, branchId })
     ]);
 
-    const skuCostFallbackMap = new Map();
-    for (const p of products) {
-      for (const s of p.skus || []) {
-        skuCostFallbackMap.set(String(s._id), Number(s.costPrice || 0));
-      }
-    }
+    const cogsByBranch = new Map(branchCogsAgg.map((row) => [String(row._id), {
+      cogs: Number(row.cogs || 0),
+      cogsLines: Number(row.cogsLines || 0),
+      missingCostLines: Number(row.missingCostLines || 0)
+    }]));
 
     const expenseByBranch = new Map();
     for (const e of expenses) {
@@ -485,7 +363,7 @@ export class HqFinanceService {
     for (const sh of shifts) {
       const key = String(sh.branchId);
       const outSum = (sh.cashVouchers || [])
-        .filter((v) => v.type === VOUCHER_TYPES.OUT)
+        .filter((v) => v.type === VOUCHER_TYPES.OUT && v.isOpex !== false)
         .reduce((s, v) => s + Number(v.amount || 0), 0);
       shiftVoucherOutByBranch.set(key, (shiftVoucherOutByBranch.get(key) || 0) + outSum);
     }
@@ -509,33 +387,31 @@ export class HqFinanceService {
 
     const paymentBreakdown = { CASH: 0, VNPAY: 0, STRIPE: 0 };
 
-    for (const ord of orders) {
-      const bKey = String(ord.branchId);
+    for (const row of salesAgg) {
+      const bKey = String(row._id.branchId);
       const acc = branchAccum.get(bKey);
       if (!acc) continue;
 
-      const gross = Number(ord.totalAmount || 0);
-      const refund = Number(ord.refundedAmount || 0);
-      const net = Math.max(0, gross - refund);
+      const gross = Number(row.gross || 0);
+      const refund = Number(row.refund || 0);
+      const net = Number(row.net || 0);
 
-      acc.ordersCount += 1;
+      acc.ordersCount += Number(row.ordersCount || 0);
       acc.grossRevenue += gross;
       acc.refundedAmount += refund;
       acc.netRevenue += net;
-      if (ord.orderType === ORDER_TYPES.POS_STORE) acc.posRevenue += net;
+      if (row._id.orderType === ORDER_TYPES.POS_STORE) acc.posRevenue += net;
       else acc.onlineRevenue += net;
 
-      const pm = ord.paymentMethod || 'CASH';
+      const pm = row._id.paymentMethod || 'CASH';
       paymentBreakdown[pm] = (paymentBreakdown[pm] || 0) + net;
+    }
 
-      for (const it of ord.items || []) {
-        const keptQty = Math.max(0, Number(it.quantity || 0) - Number(it.returnedQuantity || 0));
-        const unitCost =
-          Number(it.costPrice || 0) > 0
-            ? Number(it.costPrice)
-            : skuCostFallbackMap.get(String(it.productSkuId)) || 0;
-        acc.cogs += keptQty * unitCost;
-      }
+    for (const [branchKey, acc] of branchAccum) {
+      const cogs = cogsByBranch.get(branchKey);
+      acc.cogs = cogs?.cogs || 0;
+      acc.cogsLines = cogs?.cogsLines || 0;
+      acc.missingCostLines = cogs?.missingCostLines || 0;
     }
 
     const branchPnl = Array.from(branchAccum.values()).map((b) => {
@@ -556,6 +432,10 @@ export class HqFinanceService {
         posCashOut,
         totalOpex,
         estimatedCommission,
+        costSnapshotCoveragePct: b.cogsLines > 0
+          ? Math.round(((b.cogsLines - b.missingCostLines) / b.cogsLines) * 1000) / 10
+          : null,
+        missingCostLines: b.missingCostLines,
         netProfit
       };
     });
@@ -593,10 +473,192 @@ export class HqFinanceService {
       totals.netRevenue > 0 ? Math.round((totals.grossProfit / totals.netRevenue) * 1000) / 10 : 0;
 
     return {
-      period: { start, end, monthKeys },
+      period: { start, end, monthKeys, type: hasDateRange ? 'RANGE' : 'ALL_TIME' },
       totals,
       paymentBreakdown,
       branchPnl: branchPnl.sort((a, b) => b.netProfit - a.netProfit)
+    };
+  }
+
+  static async getPnlBranchDetails({ branchId, scopeBranchId = 'ALL', section, startDate, endDate, page = 1, limit = 20 } = {}) {
+    if (!mongoose.Types.ObjectId.isValid(branchId)) {
+      throw new AppError('Chi nhánh không hợp lệ.', 400, 'INVALID_BRANCH_ID');
+    }
+    if (scopeBranchId && scopeBranchId !== 'ALL' && !mongoose.Types.ObjectId.isValid(scopeBranchId)) {
+      throw new AppError('Bộ lọc chi nhánh không hợp lệ.', 400, 'INVALID_SCOPE_BRANCH_ID');
+    }
+    const allowedSections = ['REVENUE', 'COGS', 'OPEX', 'POS_OUT', 'COMMISSION'];
+    if (!allowedSections.includes(section)) {
+      throw new AppError('Nhóm chi tiết P&L không hợp lệ.', 400, 'INVALID_PNL_DETAIL_SECTION');
+    }
+
+    const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const safeLimit = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 20));
+    const skip = (safePage - 1) * safeLimit;
+    const branchObjectId = new mongoose.Types.ObjectId(branchId);
+    const scopeId = scopeBranchId && scopeBranchId !== 'ALL' && mongoose.Types.ObjectId.isValid(scopeBranchId)
+      ? new mongoose.Types.ObjectId(scopeBranchId)
+      : null;
+    const hasDateRange = Boolean(startDate || endDate);
+    const period = hasDateRange
+      ? this.resolvePeriod(startDate, endDate)
+      : { start: null, end: new Date(), monthKeys: [] };
+    const dateFilter = {
+      ...(period.start ? { $gte: period.start } : {}),
+      ...(period.end ? { $lte: period.end } : {})
+    };
+    const orderFilter = {
+      ...(Object.keys(dateFilter).length ? { createdAt: dateFilter } : {}),
+      ...PNL_REVENUE_MATCH,
+      branchId: branchObjectId
+    };
+
+    if (section === 'REVENUE') {
+      const [total, orders] = await Promise.all([
+        Order.countDocuments(orderFilter),
+        Order.find(orderFilter)
+          .select('orderCode createdAt orderType paymentMethod orderStatus totalAmount refundedAmount')
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .lean()
+      ]);
+      return {
+        section, page: safePage, limit: safeLimit, total,
+        rows: orders.map((order) => ({
+          orderCode: order.orderCode,
+          date: order.createdAt,
+          orderType: order.orderType,
+          paymentMethod: order.paymentMethod,
+          status: order.orderStatus,
+          grossAmount: Number(order.totalAmount || 0),
+          refundedAmount: Number(order.refundedAmount || 0),
+          netAmount: Math.max(0, Number(order.totalAmount || 0) - Number(order.refundedAmount || 0))
+        }))
+      };
+    }
+
+    if (section === 'COGS') {
+      const [total, orders] = await Promise.all([
+        Order.countDocuments(orderFilter),
+        Order.find(orderFilter)
+          .select('orderCode createdAt items')
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .lean()
+      ]);
+      return {
+        section, page: safePage, limit: safeLimit, total,
+        rows: orders.map((order) => {
+          const items = (order.items || []).map((item) => {
+            const quantity = Math.max(0, Number(item.quantity || 0) - Number(item.returnedQuantity || 0));
+            const storedCost = Number(item.costPrice || 0);
+            const hasCostSnapshot = storedCost > 0;
+            const unitCost = hasCostSnapshot ? storedCost : 0;
+            return {
+              productName: item.productName,
+              sku: item.sku,
+              quantity,
+              unitCost,
+              costAmount: quantity * unitCost,
+              costSource: hasCostSnapshot ? 'ORDER' : 'MISSING_SNAPSHOT'
+            };
+          });
+          return {
+            orderCode: order.orderCode,
+            date: order.createdAt,
+            costAmount: items.reduce((sum, item) => sum + item.costAmount, 0),
+            items
+          };
+        })
+      };
+    }
+
+    if (section === 'OPEX') {
+      const currentMonthKey = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+      const expenseFilter = {
+        branchId: branchObjectId,
+        status: EXPENSE_STATUS.APPROVED,
+        monthKey: hasDateRange ? { $in: period.monthKeys } : { $lte: currentMonthKey }
+      };
+      const [total, expenses] = await Promise.all([
+        BranchExpense.countDocuments(expenseFilter),
+        BranchExpense.find(expenseFilter)
+          .sort({ monthKey: -1, createdAt: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .lean()
+      ]);
+      return {
+        section, page: safePage, limit: safeLimit, total,
+        rows: expenses.map((expense) => ({
+          expenseCode: expense.expenseCode,
+          monthKey: expense.monthKey,
+          createdAt: expense.createdAt,
+          status: expense.status,
+          totalAmount: Number(expense.amount || 0),
+          items: expense.items?.length
+            ? expense.items
+            : [{ category: expense.category, amount: expense.amount, description: expense.description }]
+        }))
+      };
+    }
+
+    if (section === 'POS_OUT') {
+      const shiftMatch = {
+        branchId: branchObjectId,
+        ...(Object.keys(dateFilter).length ? { openedAt: dateFilter } : {})
+      };
+      const pipeline = [
+        { $match: shiftMatch },
+        { $unwind: '$cashVouchers' },
+        { $match: { 'cashVouchers.type': VOUCHER_TYPES.OUT, 'cashVouchers.isOpex': { $ne: false } } }
+      ];
+      const [countRows, voucherRows] = await Promise.all([
+        PosShift.aggregate([...pipeline, { $count: 'total' }]),
+        PosShift.aggregate([
+          ...pipeline,
+          { $sort: { 'cashVouchers.performedAt': -1, _id: -1 } },
+          { $skip: skip },
+          { $limit: safeLimit },
+          { $project: {
+            shiftCode: 1,
+            voucherCode: '$cashVouchers.voucherCode',
+            date: '$cashVouchers.performedAt',
+            category: '$cashVouchers.category',
+            reason: '$cashVouchers.reason',
+            amount: '$cashVouchers.amount',
+            isOpex: '$cashVouchers.isOpex',
+            performedByName: '$cashVouchers.performedByName'
+          } }
+        ])
+      ]);
+      return {
+        section, page: safePage, limit: safeLimit, total: countRows[0]?.total || 0,
+        rows: voucherRows.map((row) => ({ ...row, amount: Number(row.amount || 0) }))
+      };
+    }
+
+    const commissionReport = await this.calculateCommissionReport({
+      startDate: period.start || new Date(0),
+      endDate: period.end,
+      branchId: scopeId ? scopeId.toString() : 'ALL'
+    });
+    const staffById = new Map(commissionReport.staffCommissions.map((staff) => [String(staff.staffId), staff]));
+    const commissionRows = commissionReport.commissionByStaffBranch
+      .filter((row) => row.branchId === String(branchObjectId))
+      .map((row) => ({
+        staffId: row.staffId,
+        fullName: staffById.get(String(row.staffId))?.fullName || 'Nhân viên POS',
+        commissionRate: row.commissionRate,
+        branchRevenue: row.branchRevenue,
+        commissionAmount: row.commissionAmount
+      }))
+      .sort((a, b) => b.commissionAmount - a.commissionAmount);
+    return {
+      section, page: safePage, limit: safeLimit, total: commissionRows.length,
+      rows: commissionRows.slice(skip, skip + safeLimit)
     };
   }
 }

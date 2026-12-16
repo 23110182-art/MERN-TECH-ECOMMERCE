@@ -8,7 +8,8 @@ export const EXPENSE_CATEGORIES = {
   PAYROLL: 'PAYROLL',
   MARKETING: 'MARKETING',
   MAINTENANCE: 'MAINTENANCE',
-  OTHER: 'OTHER'
+  OTHER: 'OTHER',
+  MIXED: 'MIXED'
 };
 
 export const EXPENSE_STATUS = {
@@ -40,6 +41,19 @@ const branchExpenseSchema = new Schema(
       type: String,
       enum: Object.values(EXPENSE_CATEGORIES),
       required: [true, 'Danh mục chi phí là bắt buộc']
+    },
+    items: {
+      type: [
+        new Schema(
+          {
+            category: { type: String, enum: Object.values(EXPENSE_CATEGORIES).filter((value) => value !== EXPENSE_CATEGORIES.MIXED), required: true },
+            amount: { type: Number, min: 1000, required: true },
+            description: { type: String, trim: true, required: true }
+          },
+          { _id: false }
+        )
+      ],
+      default: []
     },
     amount: {
       type: Number,

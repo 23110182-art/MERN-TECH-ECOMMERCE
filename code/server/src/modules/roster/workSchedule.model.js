@@ -5,7 +5,8 @@ const { Schema } = mongoose;
 export const SHIFT_TYPES = {
   MORNING: 'MORNING',
   AFTERNOON: 'AFTERNOON',
-  SPLIT: 'SPLIT'
+  SPLIT: 'SPLIT',
+  CUSTOM: 'CUSTOM'
 };
 
 export const SHIFT_TIME_RULES = {
@@ -57,6 +58,16 @@ const workScheduleSchema = new Schema(
       enum: Object.values(SHIFT_TYPES),
       required: true
     },
+    customStartTime: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    customEndTime: {
+      type: String,
+      trim: true,
+      default: ''
+    },
     attendanceStatus: {
       type: String,
       enum: Object.values(ATTENDANCE_STATUS),
@@ -76,6 +87,16 @@ const workScheduleSchema = new Schema(
       distanceMeters: { type: Number, default: null },
       ip: { type: String, trim: true, default: '' },
       userAgent: { type: String, trim: true, default: '' }
+    },
+    proxyCheckInReason: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    proxyCheckOutReason: {
+      type: String,
+      trim: true,
+      default: ''
     },
     assignedById: {
       type: Schema.Types.ObjectId,
@@ -98,6 +119,8 @@ const workScheduleSchema = new Schema(
       targetScheduleId: { type: Schema.Types.ObjectId, ref: 'WorkSchedule', default: null },
       desiredDateStr: { type: String, default: '' },
       desiredShiftType: { type: String, default: '' },
+      desiredCustomStartTime: { type: String, trim: true, default: '' },
+      desiredCustomEndTime: { type: String, trim: true, default: '' },
       reviewedById: { type: Schema.Types.ObjectId, ref: 'User', default: null },
       reviewNote: { type: String, trim: true, default: '' }
     }

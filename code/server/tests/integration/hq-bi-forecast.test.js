@@ -180,7 +180,7 @@ describe('HQ Chain Director Wave 5: Real Store Ranking Metrics & Demand Forecast
     const { kpis, branchPerformance } = res.body.data;
     expect(kpis.growth).toBe('+100,0%');
     expect(branchPerformance).toHaveLength(1);
-    expect(branchPerformance[0].returnRate).toBe('50,0%');
+    expect(branchPerformance[0].returnOrderRate).toBe('50,0%');
     expect(branchPerformance[0].grossMarginPct).toBe('20,0%');
     expect(branchPerformance[0].targetAchievementPct).toBe('30,0%');
   });
@@ -222,7 +222,17 @@ describe('HQ Chain Director Wave 5: Real Store Ranking Metrics & Demand Forecast
       quantity: 5
     });
 
-    // Đang có PO trạng thái ORDERED đặt 4 máy
+    // Đang có PO trạng thái ORDERED đặt 4 máy về Kho Tổng HQ
+    const hqBranch = await Branch.create({
+      branchCode: 'BR-HQ',
+      name: 'Kho Trung Tâm HQ',
+      address: 'Quận 7, TP.HCM',
+      phone: '02839000000',
+      location: { type: 'Point', coordinates: [106.72, 10.73] },
+      isHeadquarter: true,
+      isWarehouse: true,
+      isActive: true
+    });
     const vendor = await Vendor.create({
       vendorCode: 'NPP-W5',
       name: 'NPP Apple W5',
@@ -231,7 +241,7 @@ describe('HQ Chain Director Wave 5: Real Store Ranking Metrics & Demand Forecast
     await PurchaseOrder.create({
       poCode: 'PO-W5-001',
       vendorId: vendor._id,
-      warehouseBranchId: branchA._id,
+      warehouseBranchId: hqBranch._id,
       status: PO_STATUS.ORDERED,
       totalAmount: 4 * 24000000,
       createdBy: { userId: adminUser._id, fullName: 'CEO W5' },
@@ -251,7 +261,7 @@ describe('HQ Chain Director Wave 5: Real Store Ranking Metrics & Demand Forecast
     });
 
     const forecastRes = await request(app)
-      .get('/api/v1/hq/bi/demand-forecast?daysWindow=30&targetCoverDays=21')
+      .get('/api/v1/hq/bi/demand-forecast?daysWindow=30&targetCoverDays=21&safetyDays=0')
       .set('Authorization', `Bearer ${adminToken}`);
 
     expect(forecastRes.status).toBe(200);
@@ -261,7 +271,7 @@ describe('HQ Chain Director Wave 5: Real Store Ranking Metrics & Demand Forecast
     expect(items[0].dailyRunRate).toBe(1);
     expect(items[0].availableStock).toBe(5);
     expect(items[0].incomingPoQty).toBe(4);
-    expect(items[0].daysOfCover).toBe(5);
+    expect(items[0].daysOfCover).toBe(9);
     // Desired 21 - Stock 5 - Incoming PO 4 = 12
     expect(items[0].recommendedOrderQty).toBe(12);
     expect(items[0].urgency).toBe('CRITICAL');

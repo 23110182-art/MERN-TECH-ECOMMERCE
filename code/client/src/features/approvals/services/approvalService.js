@@ -35,6 +35,11 @@ export const approvalService = {
   rejectRequest: async (id, reviewNote = '') => {
     const res = await axiosClient.patch(`/approvals/${id}/reject`, { reviewNote });
     return res?.data?.request || null;
+  },
+
+  cancelRequest: async (id, reviewNote = '') => {
+    const res = await axiosClient.patch(`/approvals/${id}/cancel`, { reviewNote });
+    return res?.data?.request || null;
   }
 };
 

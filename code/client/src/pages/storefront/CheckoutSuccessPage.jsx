@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useLocation, useSearchParams, Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { useLocation, useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import {
   CheckCircle2,
@@ -18,8 +18,11 @@ import {
 
 export const CheckoutSuccessPage = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [copied, setCopied] = useState(false);
+  const [hasSavedCode, setHasSavedCode] = useState(false);
+  const [pendingNavPath, setPendingNavPath] = useState(null);
 
   const isAuthenticated = useSelector((state) => state.auth?.isAuthenticated);
 
@@ -39,6 +42,7 @@ export const CheckoutSuccessPage = () => {
   };
 
   const isClickAndCollect =
+    orderState?.fulfillmentMethod === 'CLICK_COLLECT' ||
     orderState?.orderType === 'CLICK_COLLECT' ||
     (typeof orderState?.shippingAddress === 'string' &&
       (orderState.shippingAddress.includes('Click & Collect') ||
@@ -54,6 +58,26 @@ export const CheckoutSuccessPage = () => {
   const isVnpaySuccess = vnpResponseCode === '00';
   const isVnpayFailed = vnpResponseCode !== null && vnpResponseCode !== '00';
 
+  // Dọn key cũ nếu có (không lưu thông tin đơn hàng cá nhân xuống localStorage)
+  useEffect(() => {
+    try {
+      localStorage.removeItem('techone_recent_guest_orders');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Cảnh báo nếu Guest đóng tab / tải lại trang khi chưa bấm lưu mã đơn
+  useEffect(() => {
+    if (isAuthenticated || !orderCode || hasSavedCode) return;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isAuthenticated, orderCode, hasSavedCode]);
+
   const formatPrice = (price) => {
     return new Intl.NumberFormat('vi-VN', {
       style: 'currency',
@@ -64,7 +88,16 @@ export const CheckoutSuccessPage = () => {
   const handleCopy = () => {
     navigator.clipboard.writeText(orderCode);
     setCopied(true);
+    setHasSavedCode(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleGuardedNavigate = (targetPath) => {
+    if (!isAuthenticated && orderCode && !hasSavedCode) {
+      setPendingNavPath(targetPath);
+      return;
+    }
+    navigate(targetPath);
   };
 
   return (
@@ -255,24 +288,102 @@ export const CheckoutSuccessPage = () => {
               <span>XEM ĐƠN HÀNG TRONG TÀI KHOẢN</span>
             </Link>
           ) : (
-            <Link
-              to={`/order-tracking?orderCode=${encodeURIComponent(orderCode)}&phone=${encodeURIComponent(customerInfo.phone || '')}`}
-              className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all"
+            <button
+              type="button"
+              onClick={() =>
+                handleGuardedNavigate(
+                  `/order-tracking?orderCode=${encodeURIComponent(orderCode)}&phone=${encodeURIComponent(customerInfo.phone || '')}`
+                )
+              }
+              className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all cursor-pointer"
             >
               <Search className="w-4 h-4" />
               <span>TRA CỨU TIẾN TRÌNH ĐƠN HÀNG</span>
-            </Link>
+            </button>
           )}
 
-          <Link
-            to="/"
-            className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
+          <button
+            type="button"
+            onClick={() => handleGuardedNavigate('/')}
+            className="w-full sm:w-auto px-6 py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
             <ShoppingBag className="w-4 h-4" />
             <span>TIẾP TỤC MUA SẮM</span>
-          </Link>
+          </button>
         </div>
       </div>
+
+      {/* Confirm Guest Saved Order Info Modal */}
+      {pendingNavPath && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingNavPath(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4 text-left"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-slate-900">Bạn đã lưu thông tin tra cứu đơn hàng chưa?</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Vì bạn đặt hàng không cần tài khoản và hệ thống không lưu thông tin cá nhân trên trình duyệt, vui lòng lưu lại 2 thông tin sau trước khi rời trang:
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Mã đơn hàng:</span>
+                <strong className="font-mono text-slate-900 select-all">{orderCode}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Số điện thoại nhận:</span>
+                <strong className="font-mono text-slate-900 select-all">{customerInfo.phone || 'Đã ghi nhận'}</strong>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingNavPath(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Ở lại trang này
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dest = pendingNavPath;
+                  setHasSavedCode(true);
+                  setPendingNavPath(null);
+                  navigate(dest);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+              >
+                Tôi đã lưu, tiếp tục
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const dest = pendingNavPath;
+                  navigator.clipboard.writeText(orderCode);
+                  setHasSavedCode(true);
+                  setPendingNavPath(null);
+                  navigate(dest);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Sao chép mã &amp; Tiếp tục</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

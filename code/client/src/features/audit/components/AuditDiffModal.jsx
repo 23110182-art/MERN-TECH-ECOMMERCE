@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { X, ShieldAlert, ArrowRight, User, Globe, FileText, CheckCircle2, AlertTriangle, AlertOctagon } from 'lucide-react';
+import { X, ShieldAlert, User, Globe, FileText, CheckCircle2, AlertTriangle, AlertOctagon } from 'lucide-react';
 
 export const AuditDiffModal = ({ isOpen, onClose, log }) => {
   useEffect(() => {
@@ -57,6 +57,15 @@ export const AuditDiffModal = ({ isOpen, onClose, log }) => {
               <div className="flex items-center gap-2">
                 <h3 className="text-sm font-black text-white font-mono">{action}</h3>
                 {getSeverityBadge()}
+                {status && (
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    status === 'FAILURE'
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                  }`}>
+                    {status === 'FAILURE' ? 'THẤT BẠI' : 'THÀNH CÔNG'}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 {new Date(timestamp).toLocaleString('vi-VN', {

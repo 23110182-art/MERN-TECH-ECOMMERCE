@@ -28,8 +28,8 @@ export const rosterService = {
     return res?.data?.schedule || null;
   },
 
-  checkOutShift: async (id) => {
-    const res = await axiosClient.post(`/roster/${id}/check-out`);
+  checkOutShift: async (id, payload = {}) => {
+    const res = await axiosClient.post(`/roster/${id}/check-out`, payload);
     return res?.data?.schedule || null;
   },
 
@@ -40,6 +40,11 @@ export const rosterService = {
 
   reviewSwap: async (id, payload) => {
     const res = await axiosClient.patch(`/roster/${id}/swap-review`, payload);
+    return res?.data?.schedule || null;
+  },
+
+  markAbsent: async (id, payload = {}) => {
+    const res = await axiosClient.patch(`/roster/${id}/absent`, payload);
     return res?.data?.schedule || null;
   }
 };

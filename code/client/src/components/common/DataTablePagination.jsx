@@ -7,15 +7,18 @@ import {
 
 export const DataTablePagination = ({
   currentPage = 1,
-  totalPages = 1,
+  totalPages: totalPagesProp,
   totalItems = 0,
   pageSize = 10,
   onPageChange,
   onPageSizeChange,
   pageSizeOptions = [10, 20, 50],
   variant = 'dark', // 'dark' (portal) | 'light' (storefront)
-  itemName = 'bản ghi'
+  itemName,
+  itemLabel
 }) => {
+  const totalPages = totalPagesProp ?? Math.max(1, Math.ceil(totalItems / (pageSize || 10)));
+  const resolvedItemName = itemName || itemLabel || 'bản ghi';
   if (totalItems === 0 && totalPages <= 1) return null;
 
   const isDark = variant === 'dark';
@@ -58,7 +61,7 @@ export const DataTablePagination = ({
         <span>
           Hiển thị <strong className={isDark ? 'text-white' : 'text-slate-900'}>{startItem}</strong> –{' '}
           <strong className={isDark ? 'text-white' : 'text-slate-900'}>{endItem}</strong> trong tổng số{' '}
-          <strong className={isDark ? 'text-blue-400' : 'text-blue-600'}>{totalItems}</strong> {itemName}
+          <strong className={isDark ? 'text-blue-400' : 'text-blue-600'}>{totalItems}</strong> {resolvedItemName}
         </span>
 
         {onPageSizeChange && (

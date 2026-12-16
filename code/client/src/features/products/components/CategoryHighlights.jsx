@@ -15,9 +15,9 @@ export const CategoryHighlights = () => {
         'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?auto=format&fit=crop&w=400&q=80',
     },
     {
-      title: 'Smartphone Flagship',
-      subtitle: 'iPhone 16, Galaxy S25, Xiaomi',
-      slug: 'smartphone',
+      title: 'Điện thoại & Tablet',
+      subtitle: 'iPhone 16, Galaxy S25, iPad Pro',
+      slug: 'dien-thoai-tablet',
       icon: Smartphone,
       color: 'from-cyan-500/10 to-blue-500/10',
       borderColor: 'border-cyan-200',
@@ -26,15 +26,15 @@ export const CategoryHighlights = () => {
         'https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?auto=format&fit=crop&w=400&q=80',
     },
     {
-      title: 'Linh kiện PC',
-      subtitle: 'CPU Core Ultra, RTX 50 Series, SSD',
-      slug: 'linh-kien',
+      title: 'Màn hình & Âm thanh',
+      subtitle: 'Màn hình OLED 2K/4K, Tai nghe Hi-Res',
+      slug: 'man-hinh',
       icon: Cpu,
       color: 'from-purple-500/10 to-pink-500/10',
       borderColor: 'border-purple-200',
       iconColor: 'text-purple-600',
       image:
-        'https://images.unsplash.com/photo-1591799264318-7e6ef8ddb7ea?auto=format&fit=crop&w=400&q=80',
+        'https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?auto=format&fit=crop&w=400&q=80',
     },
     {
       title: 'Phụ kiện & Audio',
@@ -61,7 +61,7 @@ export const CategoryHighlights = () => {
           </h2>
         </div>
         <Link
-          to="/category/laptop"
+          to="/category/all"
           className="text-xs sm:text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 transition-colors"
         >
           <span>Xem tất cả danh mục</span>

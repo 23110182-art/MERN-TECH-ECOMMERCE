@@ -53,4 +53,14 @@ export class ApprovalController {
       data: { request: requestDoc }
     });
   });
+
+  static cancelRequest = catchAsync(async (req, res) => {
+    const requestDoc = await ApprovalService.cancelRequest(req.params.id, req.body, req.user);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã hủy yêu cầu phê duyệt',
+      data: { request: requestDoc }
+    });
+  });
 }

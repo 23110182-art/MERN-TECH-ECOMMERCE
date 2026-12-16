@@ -1,15 +1,44 @@
-import { useState } from 'react';
-import { Store, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { Store, ArrowRight, CheckCircle2, MapPin, AlertCircle } from 'lucide-react';
+import { branchService } from '../../branches/services/branchService.js';
 
 export const ClickAndCollectBanner = () => {
   const [keyword, setKeyword] = useState('');
-  const [searchFeedback, setSearchFeedback] = useState(null);
+  const [branches, setBranches] = useState([]);
+  const [matchedBranches, setMatchedBranches] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    branchService
+      .getBranches()
+      .then((list) => {
+        if (!active) return;
+        const retail = (Array.isArray(list) ? list : []).filter(
+          (b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ' && b.isActive !== false
+        );
+        setBranches(retail);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSearch = (e) => {
     e.preventDefault();
-    if (keyword.trim()) {
-      setSearchFeedback(`Hệ thống tìm thấy 3 cửa hàng TechOne gần khu vực "${keyword.trim()}". Đang giữ máy.`);
+    const q = keyword.trim().toLowerCase();
+    if (!q) {
+      setMatchedBranches(branches);
+      return;
     }
+    const found = branches.filter(
+      (b) =>
+        (b.name || '').toLowerCase().includes(q) ||
+        (b.address || '').toLowerCase().includes(q) ||
+        (b.branchCode || '').toLowerCase().includes(q)
+    );
+    setMatchedBranches(found);
   };
 
   return (
@@ -27,7 +56,7 @@ export const ClickAndCollectBanner = () => {
           </h2>
 
           <p className="text-blue-100 text-sm leading-relaxed max-w-xl">
-            Kiểm tra tồn kho thời gian thực trên toàn chuỗi 48 showroom TechOne.
+            Kiểm tra tồn kho thời gian thực trên toàn chuỗi showroom TechOne.
             Giữ hàng miễn phí, mở hộp kiểm tra kỹ thuật trực tiếp trước khi thanh toán.
           </p>
 
@@ -48,11 +77,43 @@ export const ClickAndCollectBanner = () => {
             </button>
           </form>
 
-          {searchFeedback && (
-            <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mt-1">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{searchFeedback}</span>
-            </div>
+          {matchedBranches !== null && (
+            matchedBranches.length > 0 ? (
+              <div className="mt-1 space-y-1.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Tìm thấy {matchedBranches.length} showroom sẵn sàng phục vụ Click &amp; Collect:</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {matchedBranches.map((b) => (
+                    <Link
+                      key={b._id}
+                      to="/category/all"
+                      onClick={() => {
+                        try {
+                          localStorage.setItem('techone_selected_branch', JSON.stringify(b));
+                          window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: b }));
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs transition-colors block"
+                    >
+                      <p className="font-bold text-white flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span className="truncate">{b.name}</span>
+                      </p>
+                      <p className="text-[11px] text-blue-100 truncate mt-0.5">{b.address}</p>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mt-1">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>Không tìm thấy showroom khớp &ldquo;{keyword.trim()}&rdquo;. Thử tìm &ldquo;Quận 1&rdquo; hoặc &ldquo;Thủ Đức&rdquo;.</span>
+              </div>
+            )
           )}
         </div>
 

@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 
 export const TRANSFER_STATUS = {
+  PENDING_PICK: 'PENDING_PICK',
   IN_TRANSIT: 'IN_TRANSIT',
   COMPLETED: 'COMPLETED',
   CANCELLED: 'CANCELLED'
@@ -135,6 +136,24 @@ const stockTransferSchema = new Schema(
       type: String,
       default: ''
     },
+    discrepancyResolved: {
+      type: Boolean,
+      default: false
+    },
+    discrepancyResolutionNote: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    discrepancyResolvedById: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    discrepancyResolvedAt: {
+      type: Date,
+      default: null
+    },
     status: {
       type: String,
       enum: {
@@ -161,6 +180,20 @@ const stockTransferSchema = new Schema(
     receivedAt: {
       type: Date,
       default: null
+    },
+    cancelledById: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    cancelledAt: {
+      type: Date,
+      default: null
+    },
+    cancelReason: {
+      type: String,
+      trim: true,
+      default: ''
     }
   },
   {

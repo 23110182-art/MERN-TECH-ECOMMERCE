@@ -39,9 +39,17 @@
 - Chuẩn hóa lại toàn bộ Seed dữ liệu mẫu cho Thu ngân (`seed.js`, `seedExpansion.js`): đồng bộ mốc thời gian `SHF-20261109-Q1`, gắn Serial thật cho `ORD-POS-TD-OK01` & `ORD-POS-TD-RET01`, bổ sung `ORD-POS-Q1-DISCOUNT-01`, tách riêng Serial `WAR-REPAIR-MBP-Q1` (`WARRANTY`) cho `BH-Q1-TODAY-002` và bổ sung kiểm tra bất biến chéo trong `seed-script.test.js`.
 - Xuất bản trọn bộ **7 Chương** tài liệu nghiệp vụ chi tiết tại `docs/QUY_TRINH_NGHIEP_VU_ROLE_THU_NGAN.md`.
 
+#### E. Kiểm toán & Nâng cấp 3 Phân hệ Kho — Role Quản lý Chi nhánh (`feat/branch-manager-audit`)
+- **Kho Chi Nhánh (`/portal/inventory`):** Nâng cấp lọc **Danh mục phân cấp N cấp** (`parentId`), đồng bộ ngưỡng cảnh báo `minStock`, bổ sung API & modal **cập nhật vị trí quầy kệ** (`PATCH /api/v1/inventory/shelf-location`), và nâng cấp `SerialListDrawer` hiển thị + tìm kiếm chéo theo **mã đơn hàng (`orderCode`)** với các máy `SOLD`/`RESERVED`/`WARRANTY` cùng badge tuổi tồn kho (`Tồn Xd`).
+- **Điều Chuyển Kho (`/portal/branch/transfers`):** Nâng cấp tạo phiếu **Multi-SKU** + bộ lọc Danh mục N cấp $\rightarrow$ Sản phẩm còn tồn $\rightarrow$ SKU + thông tin vận chuyển (`carrierInfo`); bổ sung **Hủy phiếu `IN_TRANSIT`** hoàn kho & Serial; giao diện **bảng xổ dòng chi tiết (Expandable Row)** tối ưu thu gọn Serial số lượng lớn; nâng cấp modal **Kiểm đếm nhập kho** (lưới 3 cột Serial + đếm số lượng thực nhận cho hàng không Serial `receivedItems`); và khép kín quy trình xử lý sai lệch (`PATCH /transfers/:id/resolve-discrepancy`).
+- **Kiểm Kho, Đề Xuất Cấp Hàng & RMA (`/portal/branch/stocktaking`):**
+  - *Tab Kiểm kho:* Snapshot đồng thời **Serial `IN_STOCK` + Hàng quản lý Số lượng (`quantityItems`)**, gom nhóm Serial theo SKU có Tên SP & SKU, hỗ trợ 3 bộ lọc (`Thiếu` / `Đã khớp` / `Thừa`), bấm tích tay hoặc bỏ tích (`removeSerials`), và nút `Khớp đủ SKU này`.
+  - *Tab Đề xuất cấp hàng (Pull Transfer):* Hỗ trợ tạo phiếu **Multi-SKU** + Danh mục N cấp, tách 2 chiều **`Chờ chi nhánh duyệt`** / **`Phiếu đã gửi đi`**, bổ sung **Hủy phiếu** (`PATCH /transfer-requests/:id/cancel`), và **Duyệt & Xuất chuyển kho 1 chạm** (tự động sinh phiếu `TRF-...` `IN_TRANSIT`), đồng thời nối link trực tiếp từ modal *Tìm nguồn xin hàng* ở Kho Chi Nhánh.
+  - *Tab Hàng lỗi RMA:* Tìm kiếm & `Chọn tất cả`, bổ sung cơ chế **Chủ động báo hỏng máy tại kho** (`POST /rma-outbound/mark-defective`: `IN_STOCK` $\rightarrow$ `DEFECTIVE`, tự trừ `1` tồn bán & ghi `AuditLog`), xổ dòng chi tiết lịch sử RMA, và **Hoàn tất RMA** (`PATCH /rma-outbound/:id/complete` hỗ trợ hoàn kho `RETURNED_TO_STOCK` hoặc đóng lô `REPLACED_OR_CREDITED`).
+
 ### 3. Những việc CẦN LÀM TIẾP THEO
 - **Tạo Pull Request (PR)** từ nhánh `fix/system-hardening-and-ux-polish` vào `main` để đóng băng và nghiệm thu chính thức toàn bộ Role Thu ngân.
-- **Chuyển trọng tâm Tuần 12:** Thực hiện kiểm toán chéo tương tự cho các vai trò còn lại (`BRANCH_MANAGER`, `SUPER_ADMIN`, `CUSTOMER`) trước khi bảo vệ đồ án.
+- **Chuyển trọng tâm Tuần 12:** Hợp nhất 3 phân hệ Kho thành 1 **Trung tâm Kho Chi Nhánh (5 tab)** tại `/portal/inventory` trên nhánh `feat/branch-manager-audit` và tiếp tục kiểm toán các phân hệ còn lại của `BRANCH_MANAGER` (Đơn hàng Chi nhánh, Khiếu nại, Giám sát Ca, Nhân sự & Lịch ca), `SUPER_ADMIN` và `CUSTOMER`.
 
 ---
 
@@ -70,11 +78,20 @@ Kết quả chạy đồng thời toàn bộ 7 bộ test tích hợp sau bản s
 | `tests/integration/warranty.test.js` | 14 / 14 passed | **PASS** | State machine bảo hành, chống duyệt 0₫ hết hạn, thu phí `CASH`, Online queue |
 | `tests/integration/roster-attendance.test.js` | 3 / 3 passed | **PASS** | Xếp ca, 3 chế độ đổi ca, chặn check-in sai ngày & đổi ca quá khứ |
 | `tests/integration/seed-script.test.js` | 1 / 1 passed | **PASS** | Kiểm toán chéo toàn bộ quỹ `PosShift`, `my-performance` & `WarrantyTicket` ↔ `Serial` |
-| **TỔNG CỘNG (7/7 Suites)** | **72 / 72 passed** | **100% PASS** | Tổng thời gian thực thi: `74.676 s` |
+| **TỔNG CỘNG (7/7 Suites Role Thu ngân)** | **72 / 72 passed** | **100% PASS** | Tổng thời gian thực thi: `74.676 s` |
+
+Bổ sung kết quả kiểm thử tự động các phân hệ Kho — Role Quản lý Chi nhánh (`feat/branch-manager-audit`):
+
+| Nhóm Kiểm thử (Test Suite) | Số Test Cases | Kết quả | Nội dung Nghiệp vụ Đã Kiểm chứng |
+|---|---|---|---|
+| `tests/integration/inventory.test.js` | 19 / 19 passed | **PASS** | Tồn kho chi nhánh, RBAC, điều chỉnh OCC, bulk import, chuyển kho Multi-SKU, hủy phiếu, `receivedItems` & xử lý sai lệch |
+| `tests/integration/stocktake-rma.test.js` | 6 / 6 passed | **PASS** | Kiểm kho Serial + Hàng số lượng, `removeSerials`, Pull Transfer & hủy yêu cầu, RMA Outbound, hoàn tất RMA & báo hỏng tại kho |
+| `tests/integration/seed-script.test.js` | 1 / 1 passed | **PASS** | Kiểm chứng toàn bộ dữ liệu mẫu đa vai trò (bao gồm các case Kho, Điều chuyển & Kiểm kho thật tại Q1) |
+| **TỔNG CỘNG (3/3 Suites Phân hệ Kho)** | **26 / 26 passed** | **100% PASS** | Tổng thời gian thực thi: `35.546 s` |
 
 ### 3. Kết quả Kiểm tra Frontend Production Build
 Chạy lệnh `npm --prefix code/client run build` (Vite v8.3.0 + React):
-- **Trạng thái:** Thành công (`built in 1.01s`, 0 lỗi biên dịch).
+- **Trạng thái:** Thành công (`built in 1.32s`, 0 lỗi biên dịch).
 - **Quy mô bundle:** `2682 modules transformed`.
 
 ---

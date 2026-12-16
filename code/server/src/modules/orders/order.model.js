@@ -139,6 +139,14 @@ const orderSchema = new Schema(
         type: String,
         trim: true,
         default: ''
+      },
+      lat: {
+        type: Number,
+        default: null
+      },
+      lng: {
+        type: Number,
+        default: null
       }
     },
     branchId: {
@@ -266,6 +274,7 @@ const orderSchema = new Schema(
 // Indexes
 orderSchema.index({ orderCode: 1 }, { unique: true });
 orderSchema.index({ branchId: 1, createdAt: -1 });
+orderSchema.index({ branchId: 1, paymentStatus: 1, orderStatus: 1, createdAt: -1 });
 orderSchema.index({ customerId: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ paymentStatus: 1 });

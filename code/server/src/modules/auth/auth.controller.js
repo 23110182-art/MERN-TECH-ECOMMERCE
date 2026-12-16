@@ -3,6 +3,37 @@ import { catchAsync } from '../../utils/catchAsync.js';
 import { sendSuccess } from '../../utils/response.js';
 
 export class AuthController {
+  static sendRegisterOtp = catchAsync(async (req, res) => {
+    const result = await AuthService.sendRegisterOtp(req.body);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: result.message,
+      data: { expiresInSeconds: result.expiresInSeconds }
+    });
+  });
+
+  static verifyRegisterOtp = catchAsync(async (req, res) => {
+    const deviceInfo = req.headers['user-agent'] || 'Unknown Device';
+    const ipAddress = req.ip || req.connection?.remoteAddress || '';
+
+    const { user, accessToken, refreshToken, cookieOptions } = await AuthService.verifyRegisterOtp(
+      req.body,
+      { deviceInfo, ipAddress }
+    );
+
+    res.cookie('refreshToken', refreshToken, cookieOptions);
+
+    return sendSuccess(res, {
+      statusCode: 201,
+      message: 'Xác thực OTP và đăng ký tài khoản thành công',
+      data: {
+        user,
+        accessToken
+      }
+    });
+  });
+
   static register = catchAsync(async (req, res) => {
     const deviceInfo = req.headers['user-agent'] || 'Unknown Device';
     const ipAddress = req.ip || req.connection?.remoteAddress || '';

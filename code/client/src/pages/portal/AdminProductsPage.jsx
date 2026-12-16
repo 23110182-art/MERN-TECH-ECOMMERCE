@@ -65,7 +65,7 @@ export const AdminProductsPage = () => {
   const [mainView, setMainView] = useState('PRODUCTS'); // 'PRODUCTS' | 'CATEGORIES'
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Slide-over Drawer state
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -73,6 +73,7 @@ export const AdminProductsPage = () => {
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [activeTab, setActiveTab] = useState('INFO'); // 'INFO' | 'ATTRS' | 'SKUS'
   const [isSaving, setIsSaving] = useState(false);
+  const [confirmHideOpen, setConfirmHideOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState(null);
   const [formData, setFormData] = useState(buildEmptyForm);
 
@@ -81,43 +82,65 @@ export const AdminProductsPage = () => {
     setTimeout(() => setToastMsg(null), 4000);
   }, []);
 
+  const loadAllCatalogProducts = useCallback(async () => {
+    const firstPage = await productService.getProducts({ page: 1, limit: 100, includeInactive: true });
+    const allItems = [...(firstPage.products || [])];
+    const totalPages = Math.max(1, Number(firstPage.meta?.totalPages || 1));
+    if (totalPages > 1) {
+      const restPages = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, i) =>
+          productService.getProducts({ page: i + 2, limit: 100, includeInactive: true })
+        )
+      );
+      restPages.forEach((res) => {
+        if (Array.isArray(res?.products)) {
+          allItems.push(...res.products);
+        }
+      });
+    }
+    return allItems;
+  }, []);
+
   const fetchAllData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const [catList, prodRes] = await Promise.all([
+      const [catList, allProducts] = await Promise.all([
         categoryService.getCategories(),
-        productService.getProducts({ limit: 100, includeInactive: true }),
+        loadAllCatalogProducts(),
       ]);
       setCategories(catList || []);
-      setProducts(prodRes.products || []);
+      setProducts(allProducts);
     } catch (err) {
       showToast('error', `Lỗi tải dữ liệu: ${err.response?.data?.message || err.message}`);
     } finally {
       setIsLoading(false);
     }
-  }, [showToast]);
+  }, [loadAllCatalogProducts, showToast]);
 
   useEffect(() => {
     let ignore = false;
     Promise.all([
       categoryService.getCategories(),
-      productService.getProducts({ limit: 100, includeInactive: true }),
+      loadAllCatalogProducts(),
     ])
-      .then(([catList, prodRes]) => {
+      .then(([catList, allProducts]) => {
         if (!ignore) {
           setCategories(catList || []);
-          setProducts(prodRes.products || []);
+          setProducts(allProducts);
         }
       })
       .catch((err) => {
         if (!ignore) {
           showToast('error', `Lỗi tải dữ liệu: ${err.response?.data?.message || err.message}`);
         }
+      })
+      .finally(() => {
+        if (!ignore) setIsLoading(false);
       });
     return () => {
       ignore = true;
     };
-  }, [showToast]);
+  }, [loadAllCatalogProducts, showToast]);
 
   const existingBrands = useMemo(
     () => products.map((p) => p.brand).filter(Boolean),
@@ -243,13 +266,6 @@ export const AdminProductsPage = () => {
 
   const handleDeleteProduct = async () => {
     if (!selectedProduct) return;
-    if (
-      !window.confirm(
-        `Bạn có chắc chắn muốn ẩn (vô hiệu hóa) sản phẩm "${selectedProduct.name}" khỏi Storefront?`
-      )
-    ) {
-      return;
-    }
 
     try {
       await productService.deleteProduct(selectedProduct._id);
@@ -260,6 +276,7 @@ export const AdminProductsPage = () => {
       );
       setSelectedProduct((prev) => ({ ...prev, isActive: false }));
       setFormData((prev) => ({ ...prev, isActive: false }));
+      setConfirmHideOpen(false);
       showToast('success', `Đã ẩn sản phẩm "${selectedProduct.name}" thành công!`);
     } catch (err) {
       showToast('error', `Lỗi khi ẩn sản phẩm: ${err.response?.data?.message || err.message}`);
@@ -356,10 +373,10 @@ export const AdminProductsPage = () => {
         <div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight flex items-center gap-2">
             <Package className="w-5 h-5 text-blue-400" />
-            <span>Quản Trị Danh Mục &amp; Sản Phẩm Hệ Thống</span>
+            <span>Danh Mục Sản Phẩm</span>
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Quản lý tập trung SKU biến thể, giá vốn/giá bán, thư viện ảnh và cây phân cấp ngành hàng.
+            Quản lý sản phẩm, phiên bản cấu hình, giá vốn/giá bán, hình ảnh và phân loại ngành hàng toàn chuỗi.
           </p>
         </div>
 
@@ -433,7 +450,12 @@ export const AdminProductsPage = () => {
 
       {/* Slide-over Product Editor Drawer */}
       {isDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsDrawerOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs"
+        >
           <div className="w-full max-w-5xl bg-slate-900 border-l border-slate-800 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
             <div className="p-4 sm:px-6 border-b border-slate-800 flex items-center justify-between gap-4 bg-slate-950/80">
@@ -463,7 +485,7 @@ export const AdminProductsPage = () => {
                 {drawerMode === 'EDIT' && selectedProduct && formData.isActive && (
                   <button
                     type="button"
-                    onClick={handleDeleteProduct}
+                    onClick={() => setConfirmHideOpen(true)}
                     className="px-3 py-2 bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/30 text-rose-300 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -690,6 +712,46 @@ export const AdminProductsPage = () => {
                 />
               )}
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Hide Product Modal */}
+      {confirmHideOpen && selectedProduct && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmHideOpen(false);
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-black text-slate-100">Ẩn sản phẩm khỏi Storefront?</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Sản phẩm <strong className="text-slate-200">{selectedProduct.name}</strong> sẽ bị vô hiệu hóa hiển thị trên Storefront &amp; POS. Bạn có thể kích hoạt lại bất kỳ lúc nào.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmHideOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-700 text-xs font-bold text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteProduct}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white cursor-pointer"
+              >
+                Xác nhận ẩn
+              </button>
+            </div>
           </div>
         </div>
       )}

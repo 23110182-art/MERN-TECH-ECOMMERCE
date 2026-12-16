@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import HeroBannerCarousel from '../../features/products/components/HeroBannerCarousel.jsx';
 // import FlashSaleSection from '../../features/products/components/FlashSaleSection.jsx';
 import CategoryHighlights from '../../features/products/components/CategoryHighlights.jsx';
@@ -7,7 +9,7 @@ import useProducts from '../../features/products/hooks/useProducts.js';
 import Spinner from '../../components/common/Spinner.jsx';
 
 export const HomePage = () => {
-  const { products, isLoading, error, refetch } = useProducts();
+  const { products, isLoading, error, refetch } = useProducts({ sortBy: 'popular', limit: 12 });
   const isDev = import.meta.env.DEV;
 
   const partnerBrands = [
@@ -38,9 +40,13 @@ export const HomePage = () => {
               Sản phẩm bán chạy nhất
             </h2>
           </div>
-          <span className="text-xs sm:text-sm font-semibold text-slate-500">
-            Cập nhật theo doanh số tuần
-          </span>
+          <Link
+            to="/category/all"
+            className="text-xs sm:text-sm font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 transition-colors"
+          >
+            <span>Xem tất cả sản phẩm</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
 
         {error ? (

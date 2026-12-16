@@ -268,5 +268,13 @@ describe('Customer Omnichannel Wave 3: Order Reviews & Staff KPI Sync', () => {
     expect(myPerfRes.body.data.kpis.fiveStarReviewsCount).toBe(1);
     expect(myPerfRes.body.data.kpis.totalReviewsCount).toBe(2);
     expect(myPerfRes.body.data.kpis.avgCustomerRating).toBe(4.5);
+
+    // 10. Public product reviews endpoint returns real reviews & summary for ProductDetailPage
+    const prodId = completedOnlineOrder.items[0].productId;
+    const pubRes = await request(app).get(`/api/v1/reviews/product/${prodId}`);
+    expect(pubRes.statusCode).toBe(200);
+    expect(pubRes.body.data.summary.totalReviews).toBe(2);
+    expect(pubRes.body.data.summary.avgRating).toBe(4.5);
+    expect(pubRes.body.data.reviews.length).toBe(2);
   });
 });

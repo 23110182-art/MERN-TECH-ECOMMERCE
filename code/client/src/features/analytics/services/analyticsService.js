@@ -45,12 +45,15 @@ export const analyticsService = {
     return res?.data || emptyPerformance;
   },
 
-  getBranchStaffKpi: async ({ range = '7d', branchId = '' } = {}) => {
+  getBranchStaffKpi: async ({ range = '7d', branchId = '', startDate = '', endDate = '' } = {}) => {
     const emptyReport = {
       range,
       summary: {
         totalTeamRevenue: 0,
         totalTeamOrders: 0,
+        totalTeamReviews: 0,
+        totalTeamFiveStarReviews: 0,
+        totalEstimatedCommission: 0,
         activeStaffCount: 0,
         totalStaffCount: 0,
         topPerformer: null
@@ -60,8 +63,18 @@ export const analyticsService = {
 
     const query = new URLSearchParams({ range });
     if (branchId) query.set('branchId', branchId);
+    if (range === 'custom' && startDate) query.set('startDate', startDate);
+    if (range === 'custom' && endDate) query.set('endDate', endDate);
     const res = await axiosClient.get(`/analytics/branch-staff-kpi?${query.toString()}`);
     return res?.data || emptyReport;
+  },
+
+  getBranchStaffDetail: async (staffId, { range = '7d', startDate = '', endDate = '' } = {}) => {
+    const query = new URLSearchParams({ range });
+    if (range === 'custom' && startDate) query.set('startDate', startDate);
+    if (range === 'custom' && endDate) query.set('endDate', endDate);
+    const res = await axiosClient.get(`/analytics/branch-staff-kpi/${staffId}/detail?${query.toString()}`);
+    return res?.data || null;
   },
 
   getBranchStrategy: async ({ days = 30, branchId = '' } = {}) => {
@@ -82,10 +95,26 @@ export const analyticsService = {
         },
         peakHourSlot: null,
         peakHours: [],
+        dailyTrend: [],
         salesVelocity: [],
         agingStock: []
       }
     );
+  },
+
+  getBranchReport: async ({
+    type = 'END_OF_DAY',
+    range = 'today',
+    branchId = '',
+    startDate = '',
+    endDate = ''
+  } = {}) => {
+    const query = new URLSearchParams({ type, range });
+    if (branchId) query.set('branchId', branchId);
+    if (range === 'custom' && startDate) query.set('startDate', startDate);
+    if (range === 'custom' && endDate) query.set('endDate', endDate);
+    const res = await axiosClient.get(`/analytics/branch-reports?${query.toString()}`);
+    return res?.data || null;
   },
 
   getOverview: async (params = {}) => {

@@ -60,7 +60,8 @@ export class ProcurementController {
   static updatePurchaseOrderStatus = catchAsync(async (req, res) => {
     const purchaseOrder = await ProcurementService.updatePurchaseOrderStatus(
       req.params.id,
-      req.body.status
+      req.body.status,
+      req.user
     );
     return sendSuccess(res, {
       statusCode: 200,

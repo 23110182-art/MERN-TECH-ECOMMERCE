@@ -28,7 +28,9 @@ const VOUCHER_CATEGORIES = {
     'Văn phòng phẩm / Tiếp khách',
     'Chi phí vận chuyển / Gửi hàng lẻ',
     'Mua vật tư vệ sinh / Tạp vụ',
-    'Chi phí phát sinh khác'
+    'Chi phí phát sinh khác',
+    'Nộp tiền ngân hàng',
+    'Điều chuyển tiền mặt'
   ],
   IN: [
     'Thu tiền bồi thường / Đền bù',
@@ -251,7 +253,12 @@ export const ShiftControlModal = ({
   return (
     <>
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose?.();
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 shadow-2xl text-xs space-y-4 max-h-[90vh] overflow-y-auto">
             {/* Header */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
@@ -443,6 +450,13 @@ export const ShiftControlModal = ({
                           </option>
                         ))}
                       </select>
+                      {voucherType === 'OUT' && (
+                        <p className="mt-1 text-[10px] text-slate-500">
+                          {['Nộp tiền ngân hàng', 'Điều chuyển tiền mặt'].includes(voucherCategory)
+                            ? 'Dòng tiền này không được tính vào OPEX.'
+                            : 'Khoản chi này được tính vào OPEX; không nhập lại cùng khoản ở phiếu OPEX.'}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-300 mb-1">Số tiền (Tối thiểu 1.000 ₫)</label>

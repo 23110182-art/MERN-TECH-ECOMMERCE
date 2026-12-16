@@ -1,6 +1,8 @@
 import { User, USER_ROLES } from './user.model.js';
 import { Branch } from '../branches/branch.model.js';
 import { Session } from '../auth/session.model.js';
+import { PosShift, SHIFT_STATUS } from '../shifts/posShift.model.js';
+import { WorkSchedule } from '../roster/workSchedule.model.js';
 import { AppError } from '../../utils/appError.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
@@ -37,19 +39,33 @@ export class UserService {
       );
     }
   }
-  static async getUsers(query = {}) {
+  static async getUsers(query = {}, currentUser = null) {
     const page = Math.max(1, parseInt(query.page, 10) || 1);
     const limit = Math.max(1, Math.min(100, parseInt(query.limit, 10) || 50));
     const skip = (page - 1) * limit;
 
     const filter = {};
 
-    if (query.role) {
-      filter.role = query.role;
-    }
+    if (currentUser?.role === USER_ROLES.BRANCH_MANAGER) {
+      const managerBranchId =
+        currentUser.branchId?._id?.toString() || currentUser.branchId?.toString();
+      if (!managerBranchId) {
+        throw new AppError('Tài khoản quản lý chưa được gán chi nhánh.', 403, 'BRANCH_REQUIRED');
+      }
+      filter.branchId = managerBranchId;
+      if (query.role && [USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER].includes(query.role)) {
+        filter.role = query.role;
+      } else {
+        filter.role = { $in: [USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER] };
+      }
+    } else {
+      if (query.role) {
+        filter.role = query.role;
+      }
 
-    if (query.branchId) {
-      filter.branchId = query.branchId;
+      if (query.branchId) {
+        filter.branchId = query.branchId;
+      }
     }
 
     if (query.isActive !== undefined) {
@@ -187,6 +203,24 @@ export class UserService {
 
     this.assertManagerStaffScope(user, currentUser);
 
+    const isSelf = currentUser && String(user._id) === String(currentUser.id || currentUser._id);
+    if (isSelf) {
+      if (payload.role && payload.role !== user.role) {
+        throw new AppError(
+          'Không thể tự thay đổi vai trò của chính tài khoản đang đăng nhập.',
+          400,
+          'SELF_ROLE_CHANGE_FORBIDDEN'
+        );
+      }
+      if (payload.isActive === false) {
+        throw new AppError(
+          'Không thể tự khóa chính tài khoản đang đăng nhập.',
+          400,
+          'SELF_LOCKOUT_FORBIDDEN'
+        );
+      }
+    }
+
     if (currentUser?.role === USER_ROLES.BRANCH_MANAGER) {
       if (payload.role && payload.role !== USER_ROLES.STAFF) {
         throw new AppError(
@@ -247,6 +281,7 @@ export class UserService {
     }
 
     const oldRole = user.role;
+    const oldBranchId = user.branchId ? user.branchId.toString() : null;
     if (payload.role) {
       user.role = payload.role;
       if (payload.role === USER_ROLES.SUPER_ADMIN || payload.role === USER_ROLES.CUSTOMER) {
@@ -263,6 +298,22 @@ export class UserService {
         user.branchId = payload.branchId;
       } else {
         user.branchId = null;
+      }
+    }
+
+    const nextBranchId = user.branchId ? user.branchId.toString() : null;
+    const isBranchChanged = oldBranchId !== nextBranchId;
+    if (isBranchChanged && oldBranchId) {
+      const hasOpenShift = await PosShift.exists({
+        cashierId: user._id,
+        status: SHIFT_STATUS.OPEN
+      });
+      if (hasOpenShift) {
+        throw new AppError(
+          'Nhân sự đang giữ ca POS chưa chốt ở chi nhánh cũ. Vui lòng chốt ca trước khi điều chuyển chi nhánh.',
+          400,
+          'OPEN_SHIFT_TRANSFER_BLOCKED'
+        );
       }
     }
 
@@ -288,8 +339,46 @@ export class UserService {
 
     await user.save();
 
+    if (isBranchChanged && oldBranchId) {
+      const vnToday = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      await WorkSchedule.updateMany(
+        {
+          staffId: user._id,
+          branchId: oldBranchId,
+          status: 'SCHEDULED',
+          date: { $gte: vnToday }
+        },
+        {
+          $set: {
+            status: 'CANCELLED',
+            note: 'Tự động hủy do điều chuyển chi nhánh công tác'
+          }
+        }
+      );
+
+      AuditLogService.record({
+        actor: currentUser,
+        action: AUDIT_ACTIONS.USER_ROLE_CHANGE,
+        target: {
+          model: 'User',
+          entityId: user._id,
+          code: user.email,
+          name: user.fullName
+        },
+        changes: {
+          before: { branchId: oldBranchId },
+          after: { branchId: nextBranchId },
+          diff: { branchId: { before: oldBranchId, after: nextBranchId } }
+        },
+        context: {
+          notes: `Điều chuyển chi nhánh công tác từ ${oldBranchId} sang ${nextBranchId || 'HQ'}`
+        }
+      });
+    }
+
     if (payload.role && payload.role !== oldRole) {
       AuditLogService.record({
+        actor: currentUser,
         action: AUDIT_ACTIONS.USER_ROLE_CHANGE,
         target: {
           model: 'User',
@@ -327,6 +416,15 @@ export class UserService {
 
     this.assertManagerStaffScope(user, currentUser);
 
+    const isSelf = currentUser && String(user._id) === String(currentUser.id || currentUser._id);
+    if (isSelf && isActive === false) {
+      throw new AppError(
+        'Không thể tự khóa chính tài khoản đang đăng nhập.',
+        400,
+        'SELF_LOCKOUT_FORBIDDEN'
+      );
+    }
+
     user.isActive = isActive;
     await user.save();
 
@@ -336,6 +434,7 @@ export class UserService {
     }
 
     AuditLogService.record({
+      actor: currentUser,
       action: AUDIT_ACTIONS.USER_STATUS_TOGGLE,
       target: {
         model: 'User',

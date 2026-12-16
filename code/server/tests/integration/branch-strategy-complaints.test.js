@@ -232,7 +232,11 @@ describe('Branch Manager Wave 4: Strategy Analytics & Complaints Escalation (UC-
     expect(data.omnichannel.posRevenue).toBe(90000000);
     expect(data.omnichannel.onlineRevenue).toBe(30000000);
     expect(data.omnichannel.posSharePercent).toBe(75);
-    expect(data.peakHours.length).toBe(15); // 08:00 -> 22:00
+    expect(data.peakHours.length).toBe(24); // 00h -> 23h
+    expect(data.dailyTrend.length).toBeGreaterThanOrEqual(1);
+    expect(typeof data.omnichannel.grossProfit).toBe('number');
+    expect(typeof data.omnichannel.grossMarginPercent).toBe('number');
+    expect(Array.isArray(data.categoryBreakdown)).toBe(true);
 
     expect(data.salesVelocity.length).toBe(1);
     expect(data.salesVelocity[0].sku).toBe('HOT-IP16');
@@ -248,6 +252,23 @@ describe('Branch Manager Wave 4: Strategy Analytics & Complaints Escalation (UC-
       .get('/api/v1/analytics/branch-strategy')
       .set('Authorization', `Bearer ${staffAToken}`);
     expect(staffDeny.status).toBe(403);
+
+    // Kiểm tra 5 bộ báo cáo chi nhánh (Report Hub)
+    for (const rType of ['END_OF_DAY', 'SALES_PROFIT', 'INVENTORY', 'STAFF_KPI', 'FINANCE_CASH']) {
+      const repRes = await request(app)
+        .get(`/api/v1/analytics/branch-reports?type=${rType}&range=30d&branchId=${branchB._id}`)
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(repRes.status).toBe(200);
+      expect(repRes.body.data.reportType).toBe(rType);
+      expect(Array.isArray(repRes.body.data.cards)).toBe(true);
+      expect(Array.isArray(repRes.body.data.columns)).toBe(true);
+      expect(Array.isArray(repRes.body.data.rows)).toBe(true);
+    }
+
+    const staffRepDeny = await request(app)
+      .get('/api/v1/analytics/branch-reports?type=END_OF_DAY')
+      .set('Authorization', `Bearer ${staffAToken}`);
+    expect(staffRepDeny.status).toBe(403);
   });
 
   it('UC-BM-08: Tiếp nhận khiếu nại Escalation, Quản lý xử lý & Danh sách bảo hành cần chú ý', async () => {

@@ -148,7 +148,7 @@ export class ProcurementService {
 
     const [orders, total] = await Promise.all([
       PurchaseOrder.find(filter)
-        .populate('vendorId', 'vendorCode name phone taxCode address')
+        .populate('vendorId', 'vendorCode name phone taxCode address paymentTermDays')
         .populate('warehouseBranchId', 'branchCode name address')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -222,6 +222,7 @@ export class ProcurementService {
       warehouseBranchId: warehouse._id,
       items: enrichedItems,
       totalAmount,
+      receivedTotalAmount: 0,
       paidAmount: 0,
       status: dto.status || PO_STATUS.ORDERED,
       paymentStatus: PO_PAYMENT_STATUS.UNPAID,
@@ -256,17 +257,39 @@ export class ProcurementService {
     return po;
   }
 
-  static async updatePurchaseOrderStatus(poId, status) {
+  static async updatePurchaseOrderStatus(poId, status, currentUser = null) {
     const po = await PurchaseOrder.findById(poId);
     if (!po) {
       throw new AppError('Không tìm thấy phiếu nhập kho.', 404, 'PO_NOT_FOUND');
     }
-    if (po.status === PO_STATUS.RECEIVED || po.status === PO_STATUS.CANCELLED) {
+    if ([PO_STATUS.RECEIVED, PO_STATUS.PARTIALLY_RECEIVED, PO_STATUS.CANCELLED].includes(po.status)) {
       throw new AppError('Phiếu nhập đã hoàn tất hoặc đã hủy, không thể đổi trạng thái.', 400, 'INVALID_PO_STATUS');
     }
 
+    const oldStatus = po.status;
     po.status = status;
     await po.save();
+
+    if (currentUser) {
+      AuditLogService.record({
+        actor: currentUser,
+        action: AUDIT_ACTIONS.PO_CREATE,
+        target: {
+          model: 'PurchaseOrder',
+          entityId: po._id,
+          code: po.poCode,
+          name: `PO ${po.poCode}`
+        },
+        changes: {
+          before: { status: oldStatus },
+          after: { status: po.status }
+        },
+        context: {
+          notes: `Chuyển trạng thái phiếu nhập ${po.poCode} từ ${oldStatus} sang ${po.status}`
+        }
+      });
+    }
+
     return po;
   }
 
@@ -279,7 +302,7 @@ export class ProcurementService {
     if (!po) {
       throw new AppError('Không tìm thấy phiếu nhập kho.', 404, 'PO_NOT_FOUND');
     }
-    if (![PO_STATUS.DRAFT, PO_STATUS.ORDERED].includes(po.status)) {
+    if (![PO_STATUS.DRAFT, PO_STATUS.ORDERED, PO_STATUS.PARTIALLY_RECEIVED].includes(po.status)) {
       throw new AppError(
         `Không thể nhận hàng cho phiếu đang ở trạng thái '${po.status}'.`,
         400,
@@ -291,6 +314,9 @@ export class ProcurementService {
     if (!warehouse) {
       throw new AppError('Kho nhận hàng không tồn tại.', 404, 'BRANCH_NOT_FOUND');
     }
+    if (warehouse.isActive === false) {
+      throw new AppError('Kho nhận hàng đã tạm ngưng hoạt động, không thể nhập kho.', 400, 'BRANCH_INACTIVE');
+    }
 
     const inputMap = new Map(
       (dto.items || []).map((it) => [String(it.productSkuId), it])
@@ -301,9 +327,12 @@ export class ProcurementService {
 
     for (const poItem of po.items) {
       const override = inputMap.get(String(poItem.productSkuId));
-      const receivedQty = Number(override?.receivedQty ?? poItem.orderedQty);
-      if (!Number.isInteger(receivedQty) || receivedQty < 1) {
-        throw new AppError(`Số lượng thực nhận cho SKU ${poItem.sku} phải >= 1.`, 400, 'VALIDATION_ERROR');
+      const alreadyReceivedQty = Number(poItem.receivedQty || 0);
+      const remainingQty = Math.max(0, Number(poItem.orderedQty || 0) - alreadyReceivedQty);
+      if (!remainingQty) continue;
+      const receivedQty = Number(override?.receivedQty ?? remainingQty);
+      if (!Number.isInteger(receivedQty) || receivedQty < 1 || receivedQty > remainingQty) {
+        throw new AppError(`Số lượng nhận cho SKU ${poItem.sku} phải từ 1 đến ${remainingQty}.`, 400, 'VALIDATION_ERROR');
       }
 
       const cleanSerials = Array.isArray(override?.serials)
@@ -318,6 +347,12 @@ export class ProcurementService {
             'SERIAL_COUNT_MISMATCH'
           );
         }
+      } else if (cleanSerials.length > 0) {
+        throw new AppError(
+          `SKU ${poItem.sku} quản lý theo Số lượng, không được gán mã Serial/IMEI.`,
+          400,
+          'NOT_SERIAL_MANAGED'
+        );
       }
 
       if (cleanSerials.length > 0) {
@@ -332,6 +367,10 @@ export class ProcurementService {
         receivedQty,
         cleanSerials
       });
+    }
+
+    if (!preparedReceives.length) {
+      throw new AppError('Phiếu nhập không còn số lượng nào đang chờ nhận.', 400, 'NOTHING_TO_RECEIVE');
     }
 
     if (allNewSerials.length > 0) {
@@ -407,21 +446,30 @@ export class ProcurementService {
         { $set: { 'skus.$.costPrice': newCostPrice } }
       );
 
-      poItem.receivedQty = receivedQty;
-      poItem.subtotal = receivedQty * poItem.unitCost;
-      poItem.serials = cleanSerials;
-      receivedTotalAmount += poItem.subtotal;
+      poItem.receivedQty = Number(poItem.receivedQty || 0) + receivedQty;
+      poItem.subtotal = poItem.orderedQty * poItem.unitCost;
+      poItem.serials = [...(poItem.serials || []), ...cleanSerials];
+      receivedTotalAmount += receivedQty * poItem.unitCost;
 
       weightedCostUpdates.push({
         sku: poItem.sku,
         oldCostPrice,
         newCostPrice,
-        receivedQty
+        receivedQty: poItem.receivedQty
       });
     }
 
-    po.totalAmount = receivedTotalAmount;
-    po.status = PO_STATUS.RECEIVED;
+    po.receivedTotalAmount = Number(po.receivedTotalAmount || 0) + receivedTotalAmount;
+    const isFullyReceived = po.items.every((item) => Number(item.receivedQty || 0) >= Number(item.orderedQty || 0));
+    po.status = isFullyReceived ? PO_STATUS.RECEIVED : PO_STATUS.PARTIALLY_RECEIVED;
+    if (isFullyReceived) po.totalAmount = po.receivedTotalAmount;
+    po.paymentStatus = po.paidAmount >= po.receivedTotalAmount
+      ? PO_PAYMENT_STATUS.PAID
+      : Number(po.paidAmount || 0) > 0 ? PO_PAYMENT_STATUS.PARTIAL : PO_PAYMENT_STATUS.UNPAID;
+    /*
+     * A partial receipt accrues only what physically arrived. Once all lines
+     * are received, totalAmount becomes the final received value for payment.
+     */
     po.receivedBy = {
       userId: currentUser.id,
       fullName: currentUser.fullName || 'Quản trị viên HQ'
@@ -454,8 +502,9 @@ export class ProcurementService {
       },
       changes: {
         after: {
-          status: PO_STATUS.RECEIVED,
-          totalAmount: receivedTotalAmount,
+          status: po.status,
+          receivedThisTime: preparedReceives.reduce((sum, entry) => sum + entry.receivedQty * Number(entry.poItem.unitCost || 0), 0),
+          receivedTotalAmount: po.receivedTotalAmount,
           weightedCostUpdates,
           vendorOutstandingDebt: updatedVendor?.outstandingDebt ?? null
         }
@@ -498,10 +547,11 @@ export class ProcurementService {
       if (!po || po.vendorId.toString() !== vendorId.toString()) {
         throw new AppError('Phiếu nhập không thuộc nhà cung cấp này.', 404, 'PO_NOT_FOUND');
       }
-      if (po.status !== PO_STATUS.RECEIVED) {
-        throw new AppError('Chỉ thanh toán công nợ cho phiếu nhập đã xác nhận RECEIVED.', 400, 'INVALID_PO_STATUS');
+      if (![PO_STATUS.RECEIVED, PO_STATUS.PARTIALLY_RECEIVED].includes(po.status)) {
+        throw new AppError('Chỉ thanh toán phần hàng đã nhận trên phiếu nhập.', 400, 'INVALID_PO_STATUS');
       }
-      const remainingOnPo = Math.max(0, Number(po.totalAmount) - Number(po.paidAmount || 0));
+      const payableAmount = Number(po.receivedTotalAmount || po.totalAmount || 0);
+      const remainingOnPo = Math.max(0, payableAmount - Number(po.paidAmount || 0));
       if (amount > remainingOnPo) {
         throw new AppError(
           `Số tiền thanh toán vượt quá số còn nợ trên phiếu ${po.poCode} (${remainingOnPo.toLocaleString('vi-VN')} ₫).`,
@@ -512,7 +562,7 @@ export class ProcurementService {
 
       po.paidAmount = Number(po.paidAmount || 0) + amount;
       po.paymentStatus =
-        po.paidAmount >= po.totalAmount ? PO_PAYMENT_STATUS.PAID : PO_PAYMENT_STATUS.PARTIAL;
+        po.paidAmount >= payableAmount ? PO_PAYMENT_STATUS.PAID : PO_PAYMENT_STATUS.PARTIAL;
       po.payments.push({
         amount,
         note: dto.note || 'Thanh toán công nợ NCC',
@@ -532,20 +582,21 @@ export class ProcurementService {
       // Thanh toán công nợ tổng -> Tự động phân bổ gạch nợ theo thứ tự PO cũ nhất trước (FIFO)
       const openPos = await PurchaseOrder.find({
         vendorId: vendor._id,
-        status: PO_STATUS.RECEIVED,
+        status: { $in: [PO_STATUS.RECEIVED, PO_STATUS.PARTIALLY_RECEIVED] },
         paymentStatus: { $in: [PO_PAYMENT_STATUS.UNPAID, PO_PAYMENT_STATUS.PARTIAL] }
       }).sort({ receivedAt: 1, createdAt: 1 });
 
       let remainingToAllocate = amount;
       for (const po of openPos) {
         if (remainingToAllocate <= 0) break;
-        const remainingOnPo = Math.max(0, Number(po.totalAmount) - Number(po.paidAmount || 0));
+        const payableAmount = Number(po.receivedTotalAmount || po.totalAmount || 0);
+        const remainingOnPo = Math.max(0, payableAmount - Number(po.paidAmount || 0));
         if (remainingOnPo <= 0) continue;
 
         const allocated = Math.min(remainingToAllocate, remainingOnPo);
         po.paidAmount = Number(po.paidAmount || 0) + allocated;
         po.paymentStatus =
-          po.paidAmount >= po.totalAmount ? PO_PAYMENT_STATUS.PAID : PO_PAYMENT_STATUS.PARTIAL;
+          po.paidAmount >= payableAmount ? PO_PAYMENT_STATUS.PAID : PO_PAYMENT_STATUS.PARTIAL;
         po.payments.push({
           amount: allocated,
           note: dto.note ? `${dto.note} [Phân bổ FIFO]` : 'Thanh toán công nợ tổng [Phân bổ FIFO]',

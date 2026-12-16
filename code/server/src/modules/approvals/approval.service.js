@@ -228,13 +228,26 @@ export class ApprovalService {
    */
   static async getRequests(query = {}, currentUser) {
     const filter = {};
+    if (query.requestId && mongoose.Types.ObjectId.isValid(query.requestId)) {
+      filter._id = new mongoose.Types.ObjectId(query.requestId);
+    }
     if (currentUser.role === USER_ROLES.STAFF) {
       filter.branchId = currentUser.branchId;
       filter['requestedBy.userId'] = currentUser.id;
     } else if (currentUser.role === USER_ROLES.BRANCH_MANAGER) {
       filter.branchId = currentUser.branchId;
-    } else if (currentUser.role === USER_ROLES.SUPER_ADMIN && query.branchId && query.branchId !== 'ALL') {
-      filter.branchId = query.branchId;
+      if (query.approvalLevel === APPROVAL_LEVELS.EXECUTIVE) {
+        filter.approvalLevel = APPROVAL_LEVELS.EXECUTIVE;
+      } else {
+        filter.approvalLevel = APPROVAL_LEVELS.BRANCH_MANAGER;
+      }
+    } else if (currentUser.role === USER_ROLES.SUPER_ADMIN) {
+      if (query.branchId && query.branchId !== 'ALL') {
+        filter.branchId = query.branchId;
+      }
+      if (query.approvalLevel && query.approvalLevel !== 'ALL') {
+        filter.approvalLevel = query.approvalLevel;
+      }
     }
 
     if (query.status && query.status !== 'ALL') {
@@ -243,8 +256,18 @@ export class ApprovalService {
     if (query.type && query.type !== 'ALL') {
       filter.type = query.type;
     }
-    if (query.approvalLevel && query.approvalLevel !== 'ALL') {
-      filter.approvalLevel = query.approvalLevel;
+
+    if (query.search && String(query.search).trim()) {
+      const escaped = String(query.search)
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(escaped, 'i');
+      filter.$or = [
+        { requestCode: rx },
+        { targetCode: rx },
+        { reason: rx },
+        { 'requestedBy.fullName': rx }
+      ];
     }
 
     const page = Math.max(1, Number(query.page) || 1);
@@ -531,6 +554,59 @@ export class ApprovalService {
       changes: {
         before: { status: APPROVAL_STATUS.PENDING },
         after: { status: APPROVAL_STATUS.REJECTED, reviewNote: request.reviewNote }
+      },
+      context: {
+        reason: request.reviewNote
+      }
+    });
+
+    return request;
+  }
+
+  /**
+   * Người gửi tự hủy yêu cầu phê duyệt khi còn trạng thái PENDING
+   */
+  static async cancelRequest(id, { reviewNote = '' } = {}, currentUser) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new AppError('Mã yêu cầu phê duyệt không hợp lệ.', 400, 'INVALID_ID');
+    }
+
+    const request = await ApprovalRequest.findById(id);
+    if (!request) {
+      throw new AppError('Không tìm thấy yêu cầu phê duyệt.', 404, 'APPROVAL_NOT_FOUND');
+    }
+
+    const requesterId = request.requestedBy?.userId?.toString();
+    const actorId = (currentUser.id || currentUser._id)?.toString();
+    if (currentUser.role !== USER_ROLES.SUPER_ADMIN && requesterId !== actorId) {
+      throw new AppError('Chỉ người đã gửi yêu cầu hoặc Super Admin mới có quyền hủy.', 403, 'ACCESS_DENIED');
+    }
+
+    if (request.status !== APPROVAL_STATUS.PENDING) {
+      throw new AppError(`Yêu cầu này đã được xử lý (${request.status}), không thể hủy.`, 400, 'APPROVAL_ALREADY_REVIEWED');
+    }
+
+    request.status = APPROVAL_STATUS.CANCELLED;
+    request.reviewedBy = {
+      userId: currentUser.id,
+      fullName: currentUser.fullName || 'Người gửi'
+    };
+    request.reviewedAt = new Date();
+    request.reviewNote = reviewNote || 'Người gửi tự hủy yêu cầu phê duyệt';
+    await request.save();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.APPROVAL_REQUEST_CANCEL,
+      target: {
+        model: 'ApprovalRequest',
+        entityId: request._id,
+        code: request.requestCode,
+        name: `Hủy ${request.type} (${request.targetCode})`
+      },
+      changes: {
+        before: { status: APPROVAL_STATUS.PENDING },
+        after: { status: APPROVAL_STATUS.CANCELLED, reviewNote: request.reviewNote }
       },
       context: {
         reason: request.reviewNote

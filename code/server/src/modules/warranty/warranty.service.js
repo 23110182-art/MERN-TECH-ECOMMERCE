@@ -553,12 +553,17 @@ export class WarrantyService {
 
     const { approved, approvedVia = 'PHONE', note = '', phone = '' } = payload;
 
-    // Nếu khách tự duyệt trực tuyến (guest), kiểm tra số điện thoại
-    if (!currentUser && phone) {
-      const cleanPhone = phone.trim();
+    // Nếu khách tự duyệt trực tuyến (guest / public route), BẮT BUỘC phải có và khớp SĐT trên phiếu
+    if (!currentUser) {
+      const cleanPhone = (phone || '').trim();
       const ticketPhone = (ticket.customerInfo?.phone || '').trim();
-      if (!ticketPhone || cleanPhone !== ticketPhone) {
-        throw new AppError('Số điện thoại xác nhận không khớp với thông tin trên phiếu bảo hành.', 403, 'PHONE_MISMATCH');
+      const phoneVariants = OrderService.buildPhoneVariants(cleanPhone);
+      if (!cleanPhone || !ticketPhone || !phoneVariants.includes(ticketPhone)) {
+        throw new AppError(
+          'Vui lòng cung cấp đúng số điện thoại người gửi bảo hành để xác nhận báo giá.',
+          403,
+          'PHONE_MISMATCH'
+        );
       }
     }
 

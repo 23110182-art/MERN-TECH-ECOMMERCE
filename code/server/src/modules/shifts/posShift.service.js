@@ -1,10 +1,10 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { PosShift, SHIFT_STATUS, VOUCHER_TYPES } from './posShift.model.js';
+import { PosShift, SHIFT_STATUS, VOUCHER_TYPES, NON_OPEX_CASH_OUT_CATEGORIES } from './posShift.model.js';
 import { Order, ORDER_STATUS, PAYMENT_METHODS } from '../orders/order.model.js';
 import { Branch } from '../branches/branch.model.js';
 import { AppError } from '../../utils/appError.js';
-import { USER_ROLES } from '../users/user.model.js';
+import { User, USER_ROLES } from '../users/user.model.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { APPROVAL_THRESHOLDS } from '../approvals/approval.model.js';
@@ -326,6 +326,7 @@ export class PosShiftService {
       voucherCode,
       type: payload.type,
       category: payload.category || 'Chi phí vận hành quầy',
+      isOpex: payload.type === VOUCHER_TYPES.OUT && !NON_OPEX_CASH_OUT_CATEGORIES.includes(payload.category),
       amount,
       reason: payload.reason,
       performedAt: now,
@@ -469,6 +470,8 @@ export class PosShiftService {
     const {
       branchId,
       status,
+      discrepancyStatus,
+      search,
       startDate,
       endDate,
       cashierId,
@@ -477,20 +480,44 @@ export class PosShiftService {
     } = query;
 
     const filter = {};
+    const scopeFilter = {};
 
     // Phân quyền Scoping
     if (currentUser.role === USER_ROLES.STAFF) {
       filter.cashierId = currentUser.id;
+      scopeFilter.cashierId = currentUser.id;
     } else if (currentUser.role === USER_ROLES.BRANCH_MANAGER) {
       filter.branchId = currentUser.branchId;
-      if (cashierId) filter.cashierId = cashierId;
+      scopeFilter.branchId = currentUser.branchId;
+      if (cashierId && cashierId !== 'ALL') filter.cashierId = cashierId;
     } else if (currentUser.role === USER_ROLES.SUPER_ADMIN) {
-      if (branchId && branchId !== 'ALL') filter.branchId = branchId;
-      if (cashierId) filter.cashierId = cashierId;
+      if (branchId && branchId !== 'ALL') {
+        filter.branchId = branchId;
+        scopeFilter.branchId = branchId;
+      }
+      if (cashierId && cashierId !== 'ALL') filter.cashierId = cashierId;
     }
 
     if (status && status !== 'ALL') {
       filter.status = status;
+    }
+
+    if (discrepancyStatus === 'HAS_DISCREPANCY') {
+      filter.discrepancy = { $ne: 0 };
+    } else if (discrepancyStatus === 'UNRESOLVED') {
+      filter.status = SHIFT_STATUS.CLOSED;
+      filter.discrepancy = { $ne: 0 };
+      filter['discrepancyResolution.status'] = { $ne: 'RESOLVED' };
+    } else if (discrepancyStatus === 'RESOLVED') {
+      filter.discrepancy = { $ne: 0 };
+      filter['discrepancyResolution.status'] = 'RESOLVED';
+    }
+
+    if (search && String(search).trim()) {
+      const escaped = String(search)
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.shiftCode = new RegExp(escaped, 'i');
     }
 
     if (startDate || endDate) {
@@ -498,7 +525,9 @@ export class PosShiftService {
       if (startDate) filter.openedAt.$gte = new Date(startDate);
       if (endDate) {
         const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
+        if (!String(endDate).includes('T')) {
+          end.setHours(23, 59, 59, 999);
+        }
         filter.openedAt.$lte = end;
       }
     }
@@ -507,7 +536,7 @@ export class PosShiftService {
     const limitNum = Math.max(1, Number(limit) || 20);
     const skip = (pageNum - 1) * limitNum;
 
-    const [shifts, total] = await Promise.all([
+    const [shifts, total, summaryDocs, cashierIds] = await Promise.all([
       PosShift.find(filter)
         .sort({ openedAt: -1 })
         .skip(skip)
@@ -516,11 +545,34 @@ export class PosShiftService {
         .populate('cashierId', 'fullName email phone')
         .populate('approvedById', 'fullName email')
         .lean(),
-      PosShift.countDocuments(filter)
+      PosShift.countDocuments(filter),
+      PosShift.find(filter).select('cashSales discrepancy discrepancyResolution.status status').lean(),
+      PosShift.distinct('cashierId', scopeFilter)
     ]);
+
+    const cashiers = cashierIds.length
+      ? await User.find({ _id: { $in: cashierIds } }).select('_id fullName').sort({ fullName: 1 }).lean()
+      : [];
+
+    const summary = summaryDocs.reduce(
+      (acc, sh) => {
+        acc.totalCashCollected += Number(sh.cashSales) || 0;
+        if (Number(sh.discrepancy) !== 0) {
+          acc.discrepancyCount += 1;
+          acc.totalDiscrepancyAmount += Number(sh.discrepancy) || 0;
+          if (sh.status === SHIFT_STATUS.CLOSED && sh.discrepancyResolution?.status !== 'RESOLVED') {
+            acc.unresolvedCount += 1;
+          }
+        }
+        return acc;
+      },
+      { totalCashCollected: 0, discrepancyCount: 0, totalDiscrepancyAmount: 0, unresolvedCount: 0 }
+    );
 
     return {
       shifts,
+      summary,
+      cashiers,
       pagination: {
         page: pageNum,
         limit: limitNum,

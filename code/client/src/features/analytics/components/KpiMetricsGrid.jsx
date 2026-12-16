@@ -4,8 +4,8 @@ export const KpiMetricsGrid = ({ data }) => {
   const kpis = [
     {
       title: 'Doanh thu thuần',
-      value: data?.totalRevenue || '18,42 tỷ',
-      change: '↑ 18,6% so với kỳ trước',
+      value: data?.totalRevenue ?? '—',
+      change: 'Theo kỳ lọc',
       changeType: 'positive',
       icon: Wallet,
       color: 'text-blue-400',
@@ -13,8 +13,8 @@ export const KpiMetricsGrid = ({ data }) => {
     },
     {
       title: 'Đơn hàng thành công',
-      value: data?.totalOrders || '4.862',
-      change: '↑ 12,4% • 187 đơn/ngày',
+      value: data?.totalOrders ?? '—',
+      change: 'Theo kỳ lọc',
       changeType: 'positive',
       icon: ShoppingBag,
       color: 'text-emerald-400',
@@ -22,8 +22,8 @@ export const KpiMetricsGrid = ({ data }) => {
     },
     {
       title: 'Giá trị đơn TB (AOV)',
-      value: data?.avgOrderValue || '3,79 triệu',
-      change: '↑ 5,5% giá trị trung bình',
+      value: data?.avgOrderValue ?? '—',
+      change: 'Tính từ doanh thu và số đơn trong kỳ',
       changeType: 'positive',
       icon: Receipt,
       color: 'text-cyan-400',
@@ -31,8 +31,8 @@ export const KpiMetricsGrid = ({ data }) => {
     },
     {
       title: 'Tốc độ tăng trưởng',
-      value: data?.growth || '+18,6%',
-      change: 'Vượt mục tiêu quý 6,6 điểm',
+      value: data?.growth ?? '—',
+      change: 'So với kỳ liền trước',
       changeType: 'positive',
       icon: TrendingUp,
       color: 'text-purple-400',

@@ -12,6 +12,7 @@ import { Product } from '../../src/modules/products/product.model.js';
 setupTestDB();
 
 describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)', () => {
+  let adminToken;
   let managerToken;
   let branchQ1;
   let branchTD;
@@ -46,10 +47,11 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
       role: USER_ROLES.SUPER_ADMIN,
       isActive: true
     });
-    await request(app).post('/api/v1/auth/login').send({
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
       identifier: 'admin.dispatch@techstore.com',
       password: 'Pass@123'
     });
+    adminToken = adminLogin.body.data.accessToken;
 
     await User.create({
       fullName: 'Manager Q1',
@@ -86,7 +88,23 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
       ]
     });
 
-    // 4. Tạo Serial IN_STOCK
+    // 4. Tạo Serial IN_STOCK & BranchInventory cho Q1 và Thủ Đức
+    const { BranchInventory } = await import('../../src/modules/inventory/inventory.model.js');
+    await BranchInventory.insertMany([
+      {
+        branchId: branchQ1._id,
+        productId: testProduct._id,
+        productSkuId: testSkuId,
+        quantity: 2
+      },
+      {
+        branchId: branchTD._id,
+        productId: testProduct._id,
+        productSkuId: testSkuId,
+        quantity: 2
+      }
+    ]);
+
     testSerial = await Serial.create({
       serialNumber: 'SN-TEST-DISPATCH-001',
       productId: testProduct._id,
@@ -97,7 +115,7 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
     });
   });
 
-  it('PATCH /api/v1/orders/:id/allocate - Điều phối đơn hàng sang chi nhánh', async () => {
+  it('PATCH /api/v1/orders/:id/allocate - Điều phối đơn hàng sang chi nhánh (chặn chi nhánh chưa có tồn kho)', async () => {
     // Tạo đơn B2C PENDING
     const order = await Order.create({
       orderCode: 'ORD-DISPATCH-001',
@@ -121,9 +139,62 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
       orderStatus: ORDER_STATUS.PENDING
     });
 
-    const res = await request(app)
+    // BRANCH_MANAGER không được tự điều phối chuyển đơn sang chi nhánh khác -> 403
+    const mgrForbidden = await request(app)
       .patch(`/api/v1/orders/${order._id}/allocate`)
       .set('Authorization', `Bearer ${managerToken}`)
+      .send({ branchId: branchTD._id.toString() });
+    expect(mgrForbidden.status).toBe(403);
+
+    // Điều phối sang chi nhánh chưa có tồn kho -> 409 PRODUCT_OUT_OF_STOCK
+    const emptyBranch = await Branch.create({
+      branchCode: 'BR-EMPTY-01',
+      name: 'CN Không Có Hàng',
+      address: 'Bình Dương',
+      phone: '0901112233',
+      location: { type: 'Point', coordinates: [106.75, 10.98] }
+    });
+    const outOfStockRes = await request(app)
+      .patch(`/api/v1/orders/${order._id}/allocate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ branchId: emptyBranch._id.toString() });
+    expect(outOfStockRes.status).toBe(409);
+
+    // Đơn CLICK_COLLECT không được điều phối sang chi nhánh khác -> 400
+    const clickCollectOrder = await Order.create({
+      orderCode: 'ORD-CLICK-COLLECT-001',
+      orderType: ORDER_TYPES.B2C_ONLINE,
+      fulfillmentMethod: 'CLICK_COLLECT',
+      branchId: branchQ1._id,
+      customerInfo: { fullName: 'Khách Click & Collect', phone: '0909000777', address: 'Quận 1' },
+      items: [
+        {
+          productId: testProduct._id,
+          productSkuId: testSkuId,
+          productName: testProduct.name,
+          sku: 'IP16PM-256-TEST',
+          quantity: 1,
+          unitPrice: 34990000,
+          subtotal: 34990000
+        }
+      ],
+      totalAmount: 34990000,
+      paymentMethod: PAYMENT_METHODS.VNPAY,
+      paymentStatus: PAYMENT_STATUS.PAID,
+      orderStatus: ORDER_STATUS.PENDING
+    });
+    const ccRes = await request(app)
+      .patch(`/api/v1/orders/${clickCollectOrder._id}/allocate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ branchId: branchTD._id.toString() });
+    expect(ccRes.status).toBe(400);
+    expect(ccRes.body.success).toBe(false);
+    expect(ccRes.body.message).toMatch(/Click & Collect/i);
+
+    // SUPER_ADMIN điều phối đơn sang CN có tồn kho -> 200
+    const res = await request(app)
+      .patch(`/api/v1/orders/${order._id}/allocate`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ branchId: branchTD._id.toString() });
 
     expect(res.status).toBe(200);

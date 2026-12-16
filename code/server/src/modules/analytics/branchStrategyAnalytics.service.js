@@ -49,7 +49,12 @@ export class BranchStrategyAnalyticsService {
       orderStatus: { $in: [ORDER_STATUS.COMPLETED, ORDER_STATUS.PARTIALLY_RETURNED] }
     };
 
-    const [channelAgg, hourlyAgg, velocityAgg, inventories, agedSerialsAgg] = await Promise.all([
+    const prevEnd = new Date(startDate.getTime() - 1);
+    const prevStart = new Date(prevEnd);
+    prevStart.setDate(prevStart.getDate() - (days - 1));
+    prevStart.setHours(0, 0, 0, 0);
+
+    const [channelAgg, prevChannelAgg, hourlyAgg, dailyAgg, velocityAgg, categoryAgg, inventories, agedSerialsAgg] = await Promise.all([
       Order.aggregate([
         { $match: orderMatch },
         {
@@ -59,6 +64,23 @@ export class BranchStrategyAnalyticsService {
               $sum: { $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }] }
             },
             ordersCount: { $sum: 1 }
+          }
+        }
+      ]),
+      Order.aggregate([
+        {
+          $match: {
+            ...branchFilter,
+            createdAt: { $gte: prevStart, $lte: prevEnd },
+            orderStatus: { $in: ACTIVE_REVENUE_STATUSES }
+          }
+        },
+        {
+          $group: {
+            _id: null,
+            revenue: {
+              $sum: { $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }] }
+            }
           }
         }
       ]),
@@ -88,19 +110,141 @@ export class BranchStrategyAnalyticsService {
         }
       ]),
       Order.aggregate([
+        { $match: orderMatch },
+        {
+          $project: {
+            dayKey: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: '$createdAt',
+                timezone: 'Asia/Ho_Chi_Minh'
+              }
+            },
+            label: {
+              $dateToString: {
+                format: '%d/%m',
+                date: '$createdAt',
+                timezone: 'Asia/Ho_Chi_Minh'
+              }
+            },
+            orderType: 1,
+            netRevenue: {
+              $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }]
+            }
+          }
+        },
+        {
+          $group: {
+            _id: '$dayKey',
+            label: { $first: '$label' },
+            posRevenue: {
+              $sum: { $cond: [{ $eq: ['$orderType', ORDER_TYPES.POS_STORE] }, '$netRevenue', 0] }
+            },
+            onlineRevenue: {
+              $sum: { $cond: [{ $eq: ['$orderType', ORDER_TYPES.B2C_ONLINE] }, '$netRevenue', 0] }
+            },
+            ordersCount: { $sum: 1 }
+          }
+        },
+        { $sort: { _id: 1 } }
+      ]),
+      Order.aggregate([
         { $match: completedMatch },
         { $unwind: '$items' },
         {
+          $project: {
+            productSkuId: '$items.productSkuId',
+            productName: '$items.productName',
+            sku: '$items.sku',
+            netQty: {
+              $max: [
+                0,
+                {
+                  $subtract: [
+                    { $ifNull: ['$items.quantity', 1] },
+                    { $ifNull: ['$items.returnedQuantity', 0] }
+                  ]
+                }
+              ]
+            },
+            unitPrice: { $ifNull: ['$items.unitPrice', 0] },
+            unitCost: {
+              $cond: [
+                { $gt: [{ $ifNull: ['$items.costPrice', 0] }, 0] },
+                '$items.costPrice',
+                { $round: [{ $multiply: [{ $ifNull: ['$items.unitPrice', 0] }, 0.78] }, 0] }
+              ]
+            }
+          }
+        },
+        { $match: { netQty: { $gt: 0 } } },
+        {
           $group: {
-            _id: '$items.productSkuId',
-            productName: { $first: '$items.productName' },
-            sku: { $first: '$items.sku' },
-            unitsSold: { $sum: { $ifNull: ['$items.quantity', 1] } },
-            revenue: { $sum: { $ifNull: ['$items.subtotal', 0] } }
+            _id: '$productSkuId',
+            productName: { $first: '$productName' },
+            sku: { $first: '$sku' },
+            unitsSold: { $sum: '$netQty' },
+            revenue: { $sum: { $multiply: ['$netQty', '$unitPrice'] } },
+            cost: { $sum: { $multiply: ['$netQty', '$unitCost'] } }
           }
         },
         { $sort: { unitsSold: -1, revenue: -1 } },
-        { $limit: 12 }
+        { $limit: 20 }
+      ]),
+      Order.aggregate([
+        { $match: completedMatch },
+        { $unwind: '$items' },
+        {
+          $project: {
+            productId: '$items.productId',
+            netQty: {
+              $max: [
+                0,
+                {
+                  $subtract: [
+                    { $ifNull: ['$items.quantity', 1] },
+                    { $ifNull: ['$items.returnedQuantity', 0] }
+                  ]
+                }
+              ]
+            },
+            unitPrice: { $ifNull: ['$items.unitPrice', 0] },
+            unitCost: {
+              $cond: [
+                { $gt: [{ $ifNull: ['$items.costPrice', 0] }, 0] },
+                '$items.costPrice',
+                { $round: [{ $multiply: [{ $ifNull: ['$items.unitPrice', 0] }, 0.78] }, 0] }
+              ]
+            }
+          }
+        },
+        { $match: { netQty: { $gt: 0 } } },
+        {
+          $lookup: {
+            from: 'products',
+            localField: 'productId',
+            foreignField: '_id',
+            as: 'prodDocs'
+          }
+        },
+        {
+          $lookup: {
+            from: 'categories',
+            localField: 'prodDocs.categoryId',
+            foreignField: '_id',
+            as: 'catDocs'
+          }
+        },
+        {
+          $group: {
+            _id: { $ifNull: [{ $arrayElemAt: ['$catDocs.name', 0] }, 'Sản phẩm công nghệ'] },
+            revenue: { $sum: { $multiply: ['$netQty', '$unitPrice'] } },
+            cost: { $sum: { $multiply: ['$netQty', '$unitCost'] } },
+            unitsSold: { $sum: '$netQty' }
+          }
+        },
+        { $sort: { revenue: -1 } },
+        { $limit: 6 }
       ]),
       BranchInventory.find({ ...branchFilter, quantity: { $gt: 0 } })
         .populate('productId', 'name skus isSerialManaged')
@@ -141,14 +285,14 @@ export class BranchStrategyAnalyticsService {
     const posSharePercent = totalRevenue > 0 ? Math.round((posBucket.revenue / totalRevenue) * 100) : 0;
     const onlineSharePercent = totalRevenue > 0 ? 100 - posSharePercent : 0;
 
-    // 2. Peak Hours (08h - 22h)
+    // 2. Peak Hours (00h - 23h để không sót đơn Online đêm/sáng sớm)
     const hourMap = new Map(hourlyAgg.map((h) => [h._id, h]));
     const peakHours = [];
-    for (let h = 8; h <= 22; h += 1) {
+    for (let h = 0; h <= 23; h += 1) {
       const bucket = hourMap.get(h) || { posOrders: 0, onlineOrders: 0, totalOrders: 0, revenue: 0 };
       peakHours.push({
         hour: h,
-        hourLabel: `${String(h).padStart(2, '0')}:00`,
+        hourLabel: `${String(h).padStart(2, '0')}h`,
         posOrders: bucket.posOrders,
         onlineOrders: bucket.onlineOrders,
         totalOrders: bucket.totalOrders,
@@ -160,11 +304,21 @@ export class BranchStrategyAnalyticsService {
       peakHours[0]
     );
 
-    // 3. Sales Velocity
+    // 2B. Daily Revenue Trend (POS vs Online)
+    const dailyTrend = dailyAgg.map((d) => ({
+      dayKey: d._id,
+      label: d.label,
+      posRevenue: d.posRevenue,
+      onlineRevenue: d.onlineRevenue,
+      ordersCount: d.ordersCount
+    }));
+
+    // 3. Sales Velocity (dùng tồn khả dụng quantity - reservedQuantity)
     const stockBySkuMap = new Map();
     for (const inv of inventories) {
       const key = inv.productSkuId.toString();
-      stockBySkuMap.set(key, (stockBySkuMap.get(key) || 0) + Number(inv.quantity || 0));
+      const available = Math.max(0, Number(inv.quantity || 0) - Number(inv.reservedQuantity || 0));
+      stockBySkuMap.set(key, (stockBySkuMap.get(key) || 0) + available);
     }
 
     const soldSkuSet = new Set(velocityAgg.map((v) => v._id?.toString()).filter(Boolean));
@@ -173,16 +327,46 @@ export class BranchStrategyAnalyticsService {
       const currentStock = stockBySkuMap.get(skuKey) || 0;
       const dailyVelocity = Number((v.unitsSold / days).toFixed(2));
       const daysOfSupply = dailyVelocity > 0 ? Math.round(currentStock / dailyVelocity) : null;
+      const cost = Number(v.cost || 0);
+      const grossProfit = Number(v.revenue || 0) - cost;
+      const marginPercent = v.revenue > 0 ? Number(((grossProfit / v.revenue) * 100).toFixed(1)) : 0;
       return {
         productSkuId: skuKey,
         productName: v.productName,
         sku: v.sku,
         unitsSold: v.unitsSold,
         revenue: v.revenue,
+        cost,
+        grossProfit,
+        marginPercent,
         currentStock,
         dailyVelocity,
         daysOfSupply,
         restockAlert: currentStock <= 2 || (daysOfSupply !== null && daysOfSupply <= 7)
+      };
+    });
+
+    const prevRevenue = Number(prevChannelAgg?.[0]?.revenue || 0);
+    const revenueGrowthPercent =
+      prevRevenue > 0 ? Number((((totalRevenue - prevRevenue) / prevRevenue) * 100).toFixed(1)) : null;
+
+    const totalCompletedRevenue = categoryAgg.reduce((s, c) => s + Number(c.revenue || 0), 0);
+    const totalCompletedCost = categoryAgg.reduce((s, c) => s + Number(c.cost || 0), 0);
+    const grossProfit = totalCompletedRevenue - totalCompletedCost;
+    const grossMarginPercent =
+      totalCompletedRevenue > 0 ? Number(((grossProfit / totalCompletedRevenue) * 100).toFixed(1)) : 0;
+
+    const categoryBreakdown = categoryAgg.map((c) => {
+      const rev = Number(c.revenue || 0);
+      const cost = Number(c.cost || 0);
+      const profit = rev - cost;
+      return {
+        categoryName: c._id,
+        revenue: rev,
+        cost,
+        grossProfit: profit,
+        marginPercent: rev > 0 ? Number(((profit / rev) * 100).toFixed(1)) : 0,
+        unitsSold: Number(c.unitsSold || 0)
       };
     });
 
@@ -233,10 +417,16 @@ export class BranchStrategyAnalyticsService {
         posOrders: posBucket.ordersCount,
         onlineOrders: onlineBucket.ordersCount,
         posSharePercent,
-        onlineSharePercent
+        onlineSharePercent,
+        prevRevenue,
+        revenueGrowthPercent,
+        grossProfit,
+        grossMarginPercent
       },
       peakHourSlot: peakHourSlot && peakHourSlot.totalOrders > 0 ? peakHourSlot : null,
       peakHours,
+      dailyTrend,
+      categoryBreakdown,
       salesVelocity,
       agingStock: agingStock.slice(0, 15)
     };

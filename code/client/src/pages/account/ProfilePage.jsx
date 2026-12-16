@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   User,
   MapPin,
@@ -22,17 +22,38 @@ import {
   Calendar,
   Lock,
   ArrowRight,
-  Wrench
+  Wrench,
+  LogOut,
+  Search
 } from 'lucide-react';
 import userService from '../../features/users/services/userService.js';
 import { orderService } from '../../features/orders/services/orderService.js';
 import complaintService from '../../features/complaints/services/complaintService.js';
 import CustomerSupportModal from '../../features/complaints/components/CustomerSupportModal.jsx';
-import { setCredentials } from '../../store/slices/authSlice.js';
+import Toast from '../../components/common/Toast.jsx';
+import axiosClient from '../../services/axiosClient.js';
+import { setCredentials, logout } from '../../store/slices/authSlice.js';
+import { clearCart } from '../../store/slices/cartSlice.js';
 
 export const ProfilePage = () => {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const authUser = useSelector((state) => state.auth?.user);
+  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+  const [logoutAllLoading, setLogoutAllLoading] = useState(false);
+  const [supportSuccessMsg, setSupportSuccessMsg] = useState('');
+  const [toast, setToast] = useState(null);
+
+  // Filters & Pagination for Tab 3 (Thiết bị & Yêu cầu hỗ trợ)
+  const [deviceSearch, setDeviceSearch] = useState('');
+  const [deviceStatusFilter, setDeviceStatusFilter] = useState('ALL');
+  const [devicePage, setDevicePage] = useState(1);
+  const [reqSearch, setReqSearch] = useState('');
+  const [reqStatusFilter, setReqStatusFilter] = useState('ALL');
+  const [reqTypeFilter, setReqTypeFilter] = useState('ALL');
+  const [reqPage, setReqPage] = useState(1);
+  const ITEMS_PER_PAGE = 5;
+  const accessToken = useSelector((state) => state.auth?.accessToken);
 
   const [activeTab, setActiveTab] = useState('PROFILE'); // 'PROFILE' | 'ADDRESSES' | 'WARRANTY'
   const [loading, setLoading] = useState(true);
@@ -69,6 +90,50 @@ export const ProfilePage = () => {
   const [devices, setDevices] = useState([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
   const [supportRequests, setSupportRequests] = useState([]);
+
+  const filteredDevices = useMemo(() => {
+    const q = deviceSearch.trim().toLowerCase();
+    return devices.filter((d) => {
+      if (deviceStatusFilter === 'ACTIVE' && (!d.isActivated || d.isExpired)) return false;
+      if (deviceStatusFilter === 'EXPIRED' && (!d.isActivated || !d.isExpired)) return false;
+      if (deviceStatusFilter === 'PENDING' && d.isActivated) return false;
+      if (!q) return true;
+      return (
+        d.productName?.toLowerCase().includes(q) ||
+        d.serialNumber?.toLowerCase().includes(q) ||
+        d.orderCode?.toLowerCase().includes(q)
+      );
+    });
+  }, [devices, deviceSearch, deviceStatusFilter]);
+
+  const deviceTotalPages = Math.max(1, Math.ceil(filteredDevices.length / ITEMS_PER_PAGE));
+  const pagedDevices = useMemo(() => {
+    const safePage = Math.min(devicePage, deviceTotalPages);
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredDevices.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredDevices, devicePage, deviceTotalPages]);
+
+  const filteredSupportRequests = useMemo(() => {
+    const q = reqSearch.trim().toLowerCase();
+    return supportRequests.filter((r) => {
+      if (reqStatusFilter !== 'ALL' && r.status !== reqStatusFilter) return false;
+      if (reqTypeFilter !== 'ALL' && r.requestType !== reqTypeFilter) return false;
+      if (!q) return true;
+      return (
+        r.complaintCode?.toLowerCase().includes(q) ||
+        r.description?.toLowerCase().includes(q) ||
+        r.serialNumber?.toLowerCase().includes(q) ||
+        r.orderCode?.toLowerCase().includes(q)
+      );
+    });
+  }, [supportRequests, reqSearch, reqStatusFilter, reqTypeFilter]);
+
+  const reqTotalPages = Math.max(1, Math.ceil(filteredSupportRequests.length / ITEMS_PER_PAGE));
+  const pagedSupportRequests = useMemo(() => {
+    const safePage = Math.min(reqPage, reqTotalPages);
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredSupportRequests.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredSupportRequests, reqPage, reqTotalPages]);
   const [supportModal, setSupportModal] = useState({
     open: false,
     orderCode: '',
@@ -134,6 +199,7 @@ export const ProfilePage = () => {
         if (!ignore && Array.isArray(orders)) {
           const deviceList = [];
           for (const order of orders) {
+            if (order.orderStatus === 'CANCELLED' || order.orderStatus === 'RETURNED') continue;
             // Include completed orders or orders with serials assigned
             if (Array.isArray(order.items)) {
               for (const item of order.items) {
@@ -144,10 +210,23 @@ export const ProfilePage = () => {
                   : [];
                 if (serials.length > 0) {
                   for (const sn of serials) {
-                    const purchaseDate = new Date(order.completedAt || order.createdAt || Date.now());
-                    const expiryDate = new Date(purchaseDate);
-                    expiryDate.setMonth(expiryDate.getMonth() + 12); // Standard 12-month warranty
-                    const isExpired = Date.now() > expiryDate.getTime();
+                    const sw = order.serialWarranties?.[sn] || null;
+                    const isActivated =
+                      order.orderStatus === 'COMPLETED' ||
+                      order.orderStatus === 'PARTIALLY_RETURNED' ||
+                      Boolean(sw?.soldAt);
+                    const purchaseDate = new Date(
+                      sw?.soldAt || order.completedAt || order.createdAt || Date.now()
+                    );
+                    const warrantyMonths = Number(item.warrantyMonths) > 0 ? Number(item.warrantyMonths) : 12;
+                    const expiryDate = sw?.warrantyEndDate
+                      ? new Date(sw.warrantyEndDate)
+                      : (() => {
+                          const d = new Date(purchaseDate);
+                          d.setMonth(d.getMonth() + warrantyMonths);
+                          return d;
+                        })();
+                    const isExpired = isActivated && Date.now() > expiryDate.getTime();
 
                     deviceList.push({
                       id: `${order._id}-${sn}`,
@@ -158,6 +237,7 @@ export const ProfilePage = () => {
                       orderId: order._id,
                       purchaseDate: purchaseDate.toLocaleDateString('vi-VN'),
                       expiryDate: expiryDate.toLocaleDateString('vi-VN'),
+                      isActivated,
                       isExpired,
                       branchName: order.branchId?.name || 'Showroom TechOne'
                     });
@@ -197,7 +277,7 @@ export const ProfilePage = () => {
       });
       setSuccessMsg('Đã cập nhật thông tin cá nhân thành công!');
       if (updated) {
-        dispatch(setCredentials({ user: updated, token: localStorage.getItem('token') }));
+        dispatch(setCredentials({ user: updated, accessToken }));
       }
       setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err) {
@@ -274,7 +354,7 @@ export const ProfilePage = () => {
       setEditingAddressIndex(null);
       setSuccessMsg('Đã cập nhật sổ địa chỉ thành công!');
       if (updatedUser) {
-        dispatch(setCredentials({ user: updatedUser, token: localStorage.getItem('token') }));
+        dispatch(setCredentials({ user: updatedUser, accessToken }));
       }
       setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err) {
@@ -296,7 +376,7 @@ export const ProfilePage = () => {
       setAddresses(updatedList);
       setSuccessMsg(`Đã đặt "${addresses[index].label}" làm địa chỉ mặc định!`);
       if (updatedUser) {
-        dispatch(setCredentials({ user: updatedUser, token: localStorage.getItem('token') }));
+        dispatch(setCredentials({ user: updatedUser, accessToken }));
       }
       setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err) {
@@ -319,7 +399,7 @@ export const ProfilePage = () => {
       setAddresses(updatedList);
       setSuccessMsg('Đã xóa địa chỉ thành công!');
       if (updatedUser) {
-        dispatch(setCredentials({ user: updatedUser, token: localStorage.getItem('token') }));
+        dispatch(setCredentials({ user: updatedUser, accessToken }));
       }
       setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err) {
@@ -634,7 +714,7 @@ export const ProfilePage = () => {
                     </div>
                   </div>
 
-                  <div className="pt-2">
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                     <button
                       type="submit"
                       disabled={pwdLoading}
@@ -642,9 +722,73 @@ export const ProfilePage = () => {
                     >
                       {pwdLoading ? 'Đang cập nhật...' : 'Cập Nhật Mật Khẩu'}
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setLogoutAllOpen(true)}
+                      className="px-4 py-2.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Đăng xuất tất cả thiết bị</span>
+                    </button>
                   </div>
                 </form>
               </div>
+
+              {logoutAllOpen && (
+                <div
+                  className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+                  onClick={() => !logoutAllLoading && setLogoutAllOpen(false)}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full max-w-md bg-white rounded-3xl border border-slate-200 p-6 shadow-2xl space-y-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                        <LogOut className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">Đăng xuất khỏi tất cả thiết bị?</h3>
+                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                          Toàn bộ phiên đăng nhập trên các trình duyệt và thiết bị khác sẽ bị thu hồi ngay lập tức. Bạn sẽ cần đăng nhập lại.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={logoutAllLoading}
+                        onClick={() => setLogoutAllOpen(false)}
+                        className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        disabled={logoutAllLoading}
+                        onClick={async () => {
+                          setLogoutAllLoading(true);
+                          try {
+                            await axiosClient.post('/auth/logout-all');
+                          } catch {
+                            // still clear local state
+                          } finally {
+                            dispatch(clearCart());
+                            dispatch(logout());
+                            setLogoutAllLoading(false);
+                            setLogoutAllOpen(false);
+                            navigate('/login', { replace: true });
+                          }
+                        }}
+                        className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {logoutAllLoading ? 'Đang xử lý...' : 'Xác nhận đăng xuất'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -816,7 +960,41 @@ export const ProfilePage = () => {
                 </div>
               ) : (
                 <div className="space-y-3.5">
-                  {devices.map((device) => (
+                  <div className="flex flex-col sm:flex-row gap-2.5 pb-1">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={deviceSearch}
+                        onChange={(e) => {
+                          setDeviceSearch(e.target.value);
+                          setDevicePage(1);
+                        }}
+                        placeholder="Tìm theo tên máy, Serial/IMEI hoặc mã đơn..."
+                        className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <select
+                      value={deviceStatusFilter}
+                      onChange={(e) => {
+                        setDeviceStatusFilter(e.target.value);
+                        setDevicePage(1);
+                      }}
+                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      <option value="ALL">Tất cả trạng thái ({devices.length})</option>
+                      <option value="ACTIVE">Còn bảo hành</option>
+                      <option value="EXPIRED">Hết hạn bảo hành</option>
+                      <option value="PENDING">Chờ bàn giao</option>
+                    </select>
+                  </div>
+
+                  {pagedDevices.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-2xl">
+                      Không có thiết bị nào khớp bộ lọc hiện tại.
+                    </div>
+                  ) : (
+                    pagedDevices.map((device) => (
                     <div
                       key={device.id}
                       className="p-4 rounded-2xl border border-slate-200 hover:border-slate-300 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-all shadow-2xs"
@@ -830,12 +1008,18 @@ export const ProfilePage = () => {
                             <h4 className="font-bold text-xs text-slate-900">{device.productName}</h4>
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                                device.isExpired
+                                !device.isActivated
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : device.isExpired
                                   ? 'bg-slate-100 text-slate-600 border-slate-200'
                                   : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               }`}
                             >
-                              {device.isExpired ? 'Hết hạn bảo hành' : 'Bảo hành chính hãng'}
+                              {!device.isActivated
+                                ? 'Chờ bàn giao — kích hoạt khi nhận máy'
+                                : device.isExpired
+                                ? 'Hết hạn bảo hành'
+                                : 'Bảo hành chính hãng'}
                             </span>
                           </div>
 
@@ -851,28 +1035,37 @@ export const ProfilePage = () => {
 
                           <div className="flex items-center gap-1.5 text-[11px] text-slate-400 pt-0.5">
                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                            <span>Kích hoạt: {device.purchaseDate} — Hạn bảo hành: <strong className="text-slate-700">{device.expiryDate}</strong></span>
+                            {device.isActivated ? (
+                              <span>
+                                Kích hoạt: {device.purchaseDate} — Hạn bảo hành:{' '}
+                                <strong className="text-slate-700">{device.expiryDate}</strong>
+                              </span>
+                            ) : (
+                              <span>Tự động kích hoạt bảo hành 12 tháng ngay khi hoàn tất bàn giao máy</span>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-auto">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSupportModal({
-                              open: true,
-                              orderCode: device.orderCode,
-                              serialNumber: device.serialNumber,
-                              deviceName: device.productName,
-                              requestType: 'WARRANTY_REQUEST'
-                            })
-                          }
-                          className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Wrench className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Yêu cầu BH / Hỗ trợ</span>
-                        </button>
+                        {device.isActivated && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSupportModal({
+                                open: true,
+                                orderCode: device.orderCode,
+                                serialNumber: device.serialNumber,
+                                deviceName: device.productName,
+                                requestType: 'WARRANTY_REQUEST'
+                              })
+                            }
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Wrench className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Yêu cầu BH / Hỗ trợ</span>
+                          </button>
+                        )}
                         <Link
                           to={`/warranty-check?serial=${encodeURIComponent(device.serialNumber)}`}
                           className="px-3 py-1.5 rounded-xl border border-slate-200 hover:border-blue-500 hover:bg-blue-50/50 text-slate-700 hover:text-blue-600 text-xs font-semibold flex items-center gap-1.5 transition-colors"
@@ -882,7 +1075,37 @@ export const ProfilePage = () => {
                         </Link>
                       </div>
                     </div>
-                  ))}
+                    ))
+                  )}
+
+                  {filteredDevices.length > ITEMS_PER_PAGE && (
+                    <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+                      <span>
+                        Hiển thị {pagedDevices.length} / {filteredDevices.length} thiết bị
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={devicePage <= 1}
+                          onClick={() => setDevicePage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                        >
+                          Trước
+                        </button>
+                        <span className="px-2 font-bold text-slate-700">
+                          Trang {Math.min(devicePage, deviceTotalPages)}/{deviceTotalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={devicePage >= deviceTotalPages}
+                          onClick={() => setDevicePage((p) => Math.min(deviceTotalPages, p + 1))}
+                          className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                        >
+                          Sau
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -891,13 +1114,67 @@ export const ProfilePage = () => {
                 <h3 className="text-sm font-bold text-slate-900">
                   Yêu cầu Bảo hành &amp; Hỗ trợ đã gửi ({supportRequests.length})
                 </h3>
+                {supportSuccessMsg && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{supportSuccessMsg}</span>
+                  </div>
+                )}
                 {supportRequests.length === 0 ? (
                   <p className="text-xs text-slate-400">
                     Bạn chưa gửi yêu cầu bảo hành / đổi trả / khiếu nại trực tuyến nào.
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    {supportRequests.map((reqItem) => (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={reqSearch}
+                          onChange={(e) => {
+                            setReqSearch(e.target.value);
+                            setReqPage(1);
+                          }}
+                          placeholder="Tìm mã phiếu CMP, Serial, mã đơn hoặc nội dung..."
+                          className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <select
+                        value={reqTypeFilter}
+                        onChange={(e) => {
+                          setReqTypeFilter(e.target.value);
+                          setReqPage(1);
+                        }}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                      >
+                        <option value="ALL">Tất cả loại</option>
+                        <option value="WARRANTY_REQUEST">Bảo hành</option>
+                        <option value="RETURN_REQUEST">Đổi trả</option>
+                        <option value="SERVICE_COMPLAINT">Khiếu nại</option>
+                      </select>
+                      <select
+                        value={reqStatusFilter}
+                        onChange={(e) => {
+                          setReqStatusFilter(e.target.value);
+                          setReqPage(1);
+                        }}
+                        className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                      >
+                        <option value="ALL">Tất cả trạng thái</option>
+                        <option value="OPEN">Chờ tiếp nhận</option>
+                        <option value="INVESTIGATING">Đang xử lý</option>
+                        <option value="RESOLVED">Đã giải quyết</option>
+                        <option value="CLOSED">Đã đóng</option>
+                      </select>
+                    </div>
+
+                    {pagedSupportRequests.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-2xl">
+                        Không tìm thấy yêu cầu nào khớp bộ lọc.
+                      </div>
+                    ) : (
+                      pagedSupportRequests.map((reqItem) => (
                       <div
                         key={reqItem._id}
                         className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2 text-xs"
@@ -934,7 +1211,15 @@ export const ProfilePage = () => {
                                 : 'bg-amber-100 text-amber-800'
                             }`}
                           >
-                            {reqItem.status}
+                            {reqItem.status === 'OPEN'
+                              ? 'Chờ tiếp nhận'
+                              : reqItem.status === 'INVESTIGATING'
+                              ? 'Đang xử lý'
+                              : reqItem.status === 'RESOLVED'
+                              ? 'Đã giải quyết'
+                              : reqItem.status === 'CLOSED'
+                              ? 'Đã đóng'
+                              : reqItem.status}
                           </span>
                         </div>
                         <p className="text-slate-700">{reqItem.description}</p>
@@ -950,7 +1235,37 @@ export const ProfilePage = () => {
                           </div>
                         )}
                       </div>
-                    ))}
+                      ))
+                    )}
+
+                    {filteredSupportRequests.length > ITEMS_PER_PAGE && (
+                      <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+                        <span>
+                          Hiển thị {pagedSupportRequests.length} / {filteredSupportRequests.length} yêu cầu
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={reqPage <= 1}
+                            onClick={() => setReqPage((p) => Math.max(1, p - 1))}
+                            className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                          >
+                            Trước
+                          </button>
+                          <span className="px-2 font-bold text-slate-700">
+                            Trang {Math.min(reqPage, reqTotalPages)}/{reqTotalPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={reqPage >= reqTotalPages}
+                            onClick={() => setReqPage((p) => Math.min(reqTotalPages, p + 1))}
+                            className="px-3 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-semibold cursor-pointer"
+                          >
+                            Sau
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1086,10 +1401,19 @@ export const ProfilePage = () => {
         onSubmitted={(created) => {
           if (created) {
             setSupportRequests((prev) => [created, ...prev]);
-            setSuccessMsg(`Đã gửi yêu cầu ${created.complaintCode} tới chi nhánh phụ trách!`);
+            setReqPage(1);
+            const msg = `Đã gửi yêu cầu ${created.complaintCode} tới chi nhánh phụ trách!`;
+            setSupportSuccessMsg(msg);
+            setToast({
+              type: 'success',
+              title: 'Gửi yêu cầu hỗ trợ thành công',
+              message: msg
+            });
           }
         }}
       />
+
+      <Toast toast={toast} onClose={() => setToast(null)} />
     </div>
   );
 };

@@ -69,6 +69,8 @@ const userSchema = new Schema(
         recipientName: { type: String, default: '', trim: true },
         phone: { type: String, default: '', trim: true },
         address: { type: String, required: true, trim: true },
+        lat: { type: Number, default: null },
+        lng: { type: Number, default: null },
         isDefault: { type: Boolean, default: false }
       }
     ],

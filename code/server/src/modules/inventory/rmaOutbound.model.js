@@ -2,6 +2,16 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
+export const RMA_OUTBOUND_STATUS = {
+  IN_PROGRESS: 'IN_PROGRESS',
+  COMPLETED: 'COMPLETED'
+};
+
+export const RMA_RESOLUTION_TYPES = {
+  RETURNED_TO_STOCK: 'RETURNED_TO_STOCK',
+  REPLACED_OR_CREDITED: 'REPLACED_OR_CREDITED'
+};
+
 const rmaItemSchema = new Schema(
   {
     serialNumber: { type: String, required: true, uppercase: true, trim: true },
@@ -58,6 +68,28 @@ const rmaOutboundSchema = new Schema(
     shippedAt: {
       type: Date,
       default: Date.now
+    },
+    status: {
+      type: String,
+      enum: Object.values(RMA_OUTBOUND_STATUS),
+      default: RMA_OUTBOUND_STATUS.IN_PROGRESS
+    },
+    resolutionType: {
+      type: String,
+      default: ''
+    },
+    resolutionNote: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    completedBy: {
+      userId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      fullName: { type: String, default: '' }
+    },
+    completedAt: {
+      type: Date,
+      default: null
     }
   },
   {

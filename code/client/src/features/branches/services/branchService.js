@@ -78,6 +78,16 @@ export const branchService = {
     return normalizeBranch(rawBranch);
   },
 
+  getBranchRevenueBenchmark: async (id) => {
+    const response = await axiosClient.get(`/branches/${id}/revenue-benchmark`);
+    return response?.data || {
+      currentMonthRevenue: 0,
+      lastMonthRevenue: 0,
+      avg3MonthsRevenue: 0,
+      suggestedTarget10Pct: 0,
+    };
+  },
+
   createBranch: async (payload) => {
     const cleanPayload = buildCleanBranchPayload(payload);
     const response = await axiosClient.post('/branches', cleanPayload);

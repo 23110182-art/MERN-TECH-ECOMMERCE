@@ -3,7 +3,8 @@ import { HqController } from './hq.controller.js';
 import {
   updateThresholdsSchema,
   executeSupplyTransferSchema,
-  executeDeadStockRebalanceSchema
+  executeDeadStockRebalanceSchema,
+  executeBatchReplenishSchema
 } from './hq.dto.js';
 import { validateDto } from '../../middlewares/validate.middleware.js';
 import { protect } from '../../middlewares/auth.middleware.js';
@@ -30,6 +31,11 @@ router.post(
   '/supply-chain/replenish',
   validateDto(executeSupplyTransferSchema),
   HqController.executeAutoReplenishment
+);
+router.post(
+  '/supply-chain/replenish-batch',
+  validateDto(executeBatchReplenishSchema),
+  HqController.executeBatchReplenishment
 );
 router.get('/supply-chain/dead-stock-suggestions', HqController.getDeadStockSuggestions);
 router.post(

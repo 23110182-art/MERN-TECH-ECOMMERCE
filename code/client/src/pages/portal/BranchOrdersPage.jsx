@@ -25,7 +25,8 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronUp,
-  Calendar
+  Calendar,
+  Download
 } from 'lucide-react';
 import { orderService } from '../../features/orders/services/orderService.js';
 import { branchService } from '../../features/branches/services/branchService.js';
@@ -138,6 +139,8 @@ export const BranchOrdersPage = () => {
   const [serialAssignOrder, setSerialAssignOrder] = useState(null);
   const [voidTargetOrder, setVoidTargetOrder] = useState(null);
   const [voidReason, setVoidReason] = useState('');
+  const [cancelTargetOrder, setCancelTargetOrder] = useState(null);
+  const [cancelReason, setCancelReason] = useState('');
   const [verifiedSerialInfo, setVerifiedSerialInfo] = useState(null);
   const [verifyingSerial, setVerifyingSerial] = useState('');
 
@@ -170,6 +173,7 @@ export const BranchOrdersPage = () => {
   const [isInventoryLoading, setIsInventoryLoading] = useState(false);
   const [isExchanging, setIsExchanging] = useState(false);
   const [exchangeModalError, setExchangeModalError] = useState('');
+  const [completeConfirmOrder, setCompleteConfirmOrder] = useState(null);
 
   useEffect(() => {
     const loadBranches = async () => {
@@ -403,14 +407,42 @@ export const BranchOrdersPage = () => {
     }
   };
 
-  const handleCompleteOrder = async (order) => {
+  const handleStartShipping = async (order) => {
     if (!order) return;
-    const isUnpaid = order.paymentStatus !== 'PAID';
-    const confirmMsg = isUnpaid
-      ? `Đơn hàng ${order.orderCode} chưa thanh toán (${formatVND(order.totalAmount)}).\n\nBạn xác nhận ĐÃ THU ĐỦ TIỀN mặt/chuyển khoản từ khách hàng và BÀN GIAO MÁY thành công?\n\nHệ thống sẽ:\n- Cập nhật trạng thái Đã Thanh Toán (PAID)\n- Hoàn tất đơn hàng (COMPLETED)\n- Kích hoạt bảo hành điện tử chính hãng cho toàn bộ mã Serial.`
-      : `Xác nhận khách hàng đã nhận máy cho đơn hàng ${order.orderCode}?\n\nHệ thống sẽ hoàn tất đơn hàng và kích hoạt bảo hành điện tử chính hãng ngay lập tức.`;
+    setActionLoading(true);
+    try {
+      const updated = await orderService.shipOrder(order._id);
+      setOrders((prev) =>
+        prev.map((o) =>
+          String(o._id) === String(order._id)
+            ? { ...o, orderStatus: 'SHIPPING', ...(updated && typeof updated === 'object' ? updated : {}) }
+            : o
+        )
+      );
+      showToast(
+        'success',
+        'Đã xuất giao đơn hàng',
+        `Đơn hàng ${order.orderCode} đã chuyển sang trạng thái Đang vận chuyển (SHIPPING).`
+      );
+    } catch (err) {
+      const errMsg =
+        err?.response?.data?.error?.message ||
+        err?.message ||
+        'Không thể chuyển trạng thái giao hàng.';
+      showToast('error', 'Lỗi cập nhật giao hàng', errMsg);
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
-    if (!window.confirm(confirmMsg)) return;
+  const handleCompleteOrder = (order) => {
+    if (!order) return;
+    setCompleteConfirmOrder(order);
+  };
+
+  const confirmCompleteOrder = async () => {
+    const order = completeConfirmOrder;
+    if (!order) return;
 
     setActionLoading(true);
     try {
@@ -426,6 +458,7 @@ export const BranchOrdersPage = () => {
       setOrders((prev) =>
         prev.map((o) => (String(o._id) === String(order._id) ? { ...o, ...patchData } : o))
       );
+      setCompleteConfirmOrder(null);
       showToast(
         'success',
         'Bàn giao máy thành công',
@@ -442,19 +475,20 @@ export const BranchOrdersPage = () => {
     }
   };
 
-  const handleCancelOrder = async (order) => {
+  const handleCancelOrder = (order) => {
     if (!order) return;
-    const defaultReason = 'Khách quá hạn giữ hàng không đến nhận (No-show)';
-    const reason = window.prompt(
-      `HỦY ĐƠN VÀ HOÀN TRẢ KHO CHI NHÁNH (${order.orderCode})\n\nThao tác này sẽ:\n1. Hủy đơn hàng và ghi nhận người hủy (${authUser?.fullName || 'Quản lý'})\n2. Tự động hoàn lại số lượng tồn kho chi nhánh\n3. Giải phóng mã Serial về trạng thái Đang có trong kho (IN_STOCK)\n\nNhập lý do hủy:`,
-      defaultReason
-    );
-    if (reason === null) return;
-    const finalReason = reason.trim() || defaultReason;
+    setCancelTargetOrder(order);
+    setCancelReason('Khách quá hạn giữ hàng không đến nhận (No-show)');
+  };
+
+  const handleConfirmCancelOrder = async (e) => {
+    e.preventDefault();
+    if (!cancelTargetOrder) return;
+    const finalReason = cancelReason.trim() || 'Khách quá hạn giữ hàng không đến nhận (No-show)';
 
     setActionLoading(true);
     try {
-      const updated = await orderService.cancelOrder(order._id, finalReason);
+      const updated = await orderService.cancelOrder(cancelTargetOrder._id, finalReason);
       const patchData = {
         orderStatus: 'CANCELLED',
         cancellationReason: finalReason,
@@ -464,13 +498,15 @@ export const BranchOrdersPage = () => {
       };
 
       setOrders((prev) =>
-        prev.map((o) => (String(o._id) === String(order._id) ? { ...o, ...patchData } : o))
+        prev.map((o) => (String(o._id) === String(cancelTargetOrder._id) ? { ...o, ...patchData } : o))
       );
       showToast(
         'success',
         'Hủy đơn thành công',
-        `Đơn hàng ${order.orderCode} đã được hủy và hoàn trả tồn kho chi nhánh thành công.`
+        `Đơn hàng ${cancelTargetOrder.orderCode} đã được hủy và hoàn trả tồn kho chi nhánh thành công.`
       );
+      setCancelTargetOrder(null);
+      setCancelReason('');
     } catch (err) {
       const errMsg =
         err?.response?.data?.error?.message ||
@@ -480,6 +516,51 @@ export const BranchOrdersPage = () => {
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleExportCsv = () => {
+    if (!filteredOrders || filteredOrders.length === 0) return;
+    const headers = [
+      'Mã đơn',
+      'Ngày tạo',
+      'Loại đơn',
+      'Hình thức nhận',
+      'Khách hàng',
+      'SĐT',
+      'Thu ngân',
+      'Tổng tiền',
+      'Thanh toán',
+      'Phương thức TT',
+      'Trạng thái đơn',
+      'Serial xuất'
+    ];
+    const rows = filteredOrders.map((o) => {
+      const serialList = (o.items || []).flatMap((it) => it.serialsAssigned || []).join(' | ');
+      return [
+        o.orderCode,
+        new Date(o.createdAt).toLocaleString('vi-VN'),
+        o.orderType,
+        o.fulfillmentMethod || '',
+        `"${String(o.customerInfo?.fullName || o.shippingAddress?.fullName || '').replace(/"/g, '""')}"`,
+        o.customerInfo?.phone || o.shippingAddress?.phone || '',
+        `"${String(o.staffId?.fullName || '').replace(/"/g, '""')}"`,
+        o.totalAmount || 0,
+        o.paymentStatus || '',
+        o.paymentMethod || '',
+        o.orderStatus || '',
+        `"${serialList.replace(/"/g, '""')}"`
+      ];
+    });
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `don-hang-chi-nhanh-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   // Exchange SKU Handlers
@@ -631,14 +712,14 @@ export const BranchOrdersPage = () => {
           <div className="mb-1 flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-400">
               <ShoppingBag className="h-3.5 w-3.5" />
-              UC-BM08 • Giám Sát Đơn Hàng Chi Nhánh
+              Đơn Hàng Tại Quầy &amp; Online
             </span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
-            Đơn Hàng Tại Chi Nhánh (POS & B2C Online)
+            Đơn Hàng Chi Nhánh
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Theo dõi toàn bộ hóa đơn bán tại quầy (Web POS) và đơn hàng B2C trực tuyến phân bổ về chi nhánh, kèm lịch sử mã Serial / IMEI xuất kho.
+            Quản lý hóa đơn bán tại quầy (POS) và đơn đặt hàng online phân bổ về chi nhánh, kèm tra cứu mã Serial / IMEI xuất kho.
           </p>
         </div>
 
@@ -649,7 +730,7 @@ export const BranchOrdersPage = () => {
               <select
                 value={selectedBranchId}
                 onChange={(e) => setSelectedBranchId(e.target.value)}
-                className="bg-transparent text-xs font-semibold text-slate-200 focus:outline-none"
+                className="bg-slate-900 text-xs font-semibold text-slate-100 [color-scheme:dark] focus:outline-none"
               >
                 <option value="" className="bg-slate-900">
                   Tất cả chi nhánh
@@ -666,6 +747,18 @@ export const BranchOrdersPage = () => {
               <Lock className="h-3.5 w-3.5 text-blue-400" />
               <span>Chi nhánh khóa: {currentBranchName}</span>
             </div>
+          )}
+
+          {isManager && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={!filteredOrders || filteredOrders.length === 0}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Download className="h-4 w-4 text-cyan-400" />
+              Xuất CSV
+            </button>
           )}
 
           <button
@@ -745,7 +838,7 @@ export const BranchOrdersPage = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã đơn, tên, SĐT hoặc mã Serial..."
+                placeholder="Tìm mã đơn, tên, số điện thoại hoặc mã Serial..."
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-10 pr-4 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
               />
             </div>
@@ -890,11 +983,11 @@ export const BranchOrdersPage = () => {
             onChange={(e) => setPaymentStatusFilter(e.target.value)}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none cursor-pointer"
           >
-            <option value="ALL">Mọi TT thanh toán</option>
-            <option value="PAID">Đã thanh toán (PAID)</option>
-            <option value="PENDING">Chưa thanh toán (PENDING)</option>
-            <option value="REFUNDED">Đã hoàn tiền (REFUNDED)</option>
-            <option value="FAILED">Thất bại (FAILED)</option>
+            <option value="ALL">Mọi trạng thái thanh toán</option>
+            <option value="PAID">Đã thanh toán</option>
+            <option value="PENDING">Chưa thanh toán</option>
+            <option value="REFUNDED">Đã hoàn tiền</option>
+            <option value="FAILED">Thất bại</option>
           </select>
 
           {/* Payment Method */}
@@ -932,31 +1025,31 @@ export const BranchOrdersPage = () => {
       )}
 
       {/* Orders Table */}
-      <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/60">
+      <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
+          <table className="w-full border-collapse text-left text-xs text-slate-300">
             <thead>
-              <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                <th className="px-4 py-3.5">Mã Đơn / Thời Gian</th>
-                <th className="px-4 py-3.5">Kênh Bán</th>
-                <th className="px-4 py-3.5">Khách Hàng</th>
-                <th className="px-4 py-3.5">Thu Ngân / Phụ Trách</th>
-                <th className="px-4 py-3.5">Sản Phẩm & Serial</th>
-                <th className="px-4 py-3.5 text-right">Tổng Tiền</th>
-                <th className="px-4 py-3.5 text-center">Trạng Thái</th>
-                <th className="px-4 py-3.5 text-right">Thao Tác</th>
+              <tr className="border-b border-slate-800 bg-slate-950/90 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <th className="px-4 py-3">Mã Đơn / Thời Gian</th>
+                <th className="px-4 py-3">Kênh Bán</th>
+                <th className="px-4 py-3">Khách Hàng</th>
+                <th className="px-4 py-3">Thu Ngân / Phụ Trách</th>
+                <th className="px-4 py-3">Sản Phẩm &amp; Serial</th>
+                <th className="px-4 py-3 text-right">Tổng Tiền</th>
+                <th className="px-4 py-3 text-center">Trạng Thái</th>
+                <th className="px-4 py-3 text-right">Thao Tác</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-slate-800/60 font-medium">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-400">
+                  <td colSpan={8} className="px-4 py-12 text-center text-xs text-slate-400">
                     Đang tải danh sách đơn hàng chi nhánh...
                   </td>
                 </tr>
               ) : orders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-4 py-12 text-center text-xs text-slate-500">
                     Không tìm thấy đơn hàng nào khớp với bộ lọc hiện tại.
                   </td>
                 </tr>
@@ -1085,10 +1178,25 @@ export const BranchOrdersPage = () => {
                                 type="button"
                                 onClick={() => navigate(`/portal/pos?pickupOrderId=${order._id}`)}
                                 title="Mở đơn Click & Collect trên Tab POS"
-                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-600 hover:text-white px-2.5 py-1.5 text-xs font-semibold text-cyan-300 transition-colors cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-600 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-cyan-300 transition-colors cursor-pointer"
                               >
                                 <Store className="h-3.5 w-3.5" />
                                 Mở tại POS
+                              </button>
+                            )}
+                          {!isClickCollect &&
+                            order.orderStatus === 'READY_FOR_SHIPPING' &&
+                            order.orderType === 'B2C_ONLINE' &&
+                            canComplete && (
+                              <button
+                                type="button"
+                                onClick={() => handleStartShipping(order)}
+                                disabled={actionLoading}
+                                title="Chuyển sang Đang vận chuyển (SHIPPING)"
+                                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-600 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 transition-colors disabled:opacity-50 cursor-pointer"
+                              >
+                                <Truck className="h-3.5 w-3.5" />
+                                Xuất giao
                               </button>
                             )}
                           {!isClickCollect &&
@@ -1100,23 +1208,15 @@ export const BranchOrdersPage = () => {
                                 onClick={() => handleCompleteOrder(order)}
                                 disabled={actionLoading}
                                 title="Xác nhận giao xong & Hoàn tất đơn"
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white px-2.5 py-1.5 text-xs font-semibold text-emerald-400 transition-colors disabled:opacity-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400 transition-colors disabled:opacity-50 cursor-pointer"
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 Hoàn tất
                               </button>
                             )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExpandedOrderId((prev) => (String(prev) === String(order._id) ? null : order._id));
-                              setVerifiedSerialInfo(null);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-blue-600 hover:border-blue-500 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
-                          >
-                            {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                            {isExpanded ? 'Thu gọn' : 'Chi tiết'}
-                          </button>
+                          <span className="p-1.5 rounded-lg bg-slate-800/80 text-slate-300 border border-slate-700/80 inline-flex items-center">
+                            {isExpanded ? <ChevronUp className="h-3.5 w-3.5 text-blue-400" /> : <ChevronDown className="h-3.5 w-3.5 text-slate-400" />}
+                          </span>
                         </div>
                       </td>
                     </tr>
@@ -1338,6 +1438,21 @@ export const BranchOrdersPage = () => {
                                 )}
 
                               {!isClickCollect &&
+                                order.orderStatus === 'READY_FOR_SHIPPING' &&
+                                order.orderType === 'B2C_ONLINE' &&
+                                canComplete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartShipping(order)}
+                                    disabled={actionLoading}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-900/30 transition-all disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Truck className="h-4 w-4" />
+                                    Bắt đầu giao hàng (SHIPPING)
+                                  </button>
+                                )}
+
+                              {!isClickCollect &&
                                 ['PROCESSING', 'READY_FOR_SHIPPING', 'SHIPPING'].includes(order.orderStatus) &&
                                 order.orderType === 'B2C_ONLINE' &&
                                 canComplete && (
@@ -1445,7 +1560,12 @@ export const BranchOrdersPage = () => {
 
       {/* Exchange SKU Modal */}
       {isExchangeModalOpen && exchangeOrder && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setIsExchangeModalOpen(false);
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
           <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/60 px-6 py-4">
@@ -1755,7 +1875,12 @@ export const BranchOrdersPage = () => {
 
       {/* Request Void POS Order Modal */}
       {voidTargetOrder && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setVoidTargetOrder(null);
+          }}
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <Ban className="w-4 h-4 text-amber-400" />
@@ -1857,6 +1982,154 @@ export const BranchOrdersPage = () => {
           }
         }}
       />
+
+      {/* Cancel Order Modal */}
+      {cancelTargetOrder && (
+        <div
+          onClick={() => setCancelTargetOrder(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleConfirmCancelOrder}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                  <XCircle className="w-4 h-4 text-rose-400" />
+                  Hủy đơn &amp; Hoàn kho ({cancelTargetOrder.orderCode})
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Tồn kho &amp; Serial giữ chỗ của đơn sẽ tự động hoàn về IN_STOCK.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTargetOrder(null)}
+                className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 block">Chọn nhanh lý do:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Khách quá hạn giữ hàng không đến nhận (No-show)',
+                  'Khách liên hệ báo hủy đơn trước khi giao',
+                  'Sản phẩm hết hàng đột xuất tại chi nhánh'
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCancelReason(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] border border-slate-700 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300 block mb-1">Lý do hủy đơn:</label>
+              <textarea
+                rows={3}
+                required
+                minLength={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCancelTargetOrder(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="submit"
+                disabled={actionLoading}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? 'Đang hủy...' : 'Xác nhận hủy & hoàn kho'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Confirm Complete Delivery Order Modal (thay window.confirm) */}
+      {completeConfirmOrder && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !actionLoading && setCompleteConfirmOrder(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Xác nhận hoàn tất &amp; bàn giao đơn</h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Đơn hàng <span className="font-mono font-bold text-emerald-300">{completeConfirmOrder.orderCode}</span>
+                </p>
+              </div>
+            </div>
+
+            {completeConfirmOrder.paymentStatus !== 'PAID' ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200 space-y-1.5">
+                <p className="font-semibold">
+                  Đơn hàng chưa thanh toán ({formatVND(completeConfirmOrder.totalAmount)}).
+                </p>
+                <p className="text-[11px] text-amber-200/80">
+                  Xác nhận đã thu đủ tiền mặt / chuyển khoản từ khách hàng và bàn giao máy thành công?
+                </p>
+              </div>
+            ) : (
+              <p className="text-slate-300 leading-relaxed">
+                Xác nhận khách hàng đã nhận máy thành công cho đơn hàng{' '}
+                <strong className="text-white">{completeConfirmOrder.orderCode}</strong>?
+              </p>
+            )}
+
+            <ul className="text-[11px] text-slate-400 space-y-1 list-disc list-inside bg-slate-950/70 rounded-xl p-3 border border-slate-800">
+              <li>Cập nhật trạng thái thanh toán: <strong className="text-emerald-400">Đã thanh toán (PAID)</strong></li>
+              <li>Hoàn tất đơn hàng (<strong className="text-emerald-400">COMPLETED</strong>)</li>
+              <li>Kích hoạt bảo hành điện tử 12 tháng cho toàn bộ Serial đã gán</li>
+            </ul>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => setCompleteConfirmOrder(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold cursor-pointer"
+              >
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={confirmCompleteOrder}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                {actionLoading ? 'Đang xử lý...' : 'Xác nhận hoàn tất'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating System Toast Notification */}
       <Toast toast={toast} onClose={() => setToast(null)} />

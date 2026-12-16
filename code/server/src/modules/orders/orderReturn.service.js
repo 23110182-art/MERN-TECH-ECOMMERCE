@@ -7,6 +7,7 @@ import { Serial, SERIAL_STATUS } from '../serials/serial.model.js';
 import { AppError } from '../../utils/appError.js';
 import { USER_ROLES } from '../users/user.model.js';
 import { PosShiftService } from '../shifts/posShift.service.js';
+import { SettlementService } from '../accounting/settlement.service.js';
 import { PosShift, SHIFT_STATUS } from '../shifts/posShift.model.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
@@ -287,6 +288,26 @@ export class OrderReturnService {
 
     await order.save();
 
+    if (isFullyReturned) {
+      try {
+        await SettlementService.cancelOrderSettlement(
+          order._id,
+          `Hoàn trả toàn bộ đơn (${returnCode})`
+        );
+      } catch (settleErr) {
+        console.warn('Could not cancel order settlement on return:', settleErr.message);
+      }
+    } else {
+      try {
+        await SettlementService.recalculateAfterPartialReturn(
+          order,
+          `Hoàn trả một phần (${returnCode})`
+        );
+      } catch (settleErr) {
+        console.warn('Could not recalculate order settlement on partial return:', settleErr.message);
+      }
+    }
+
     // 6. Ghi nhận giảm quỹ tiền mặt vào Ca POS đang mở (nếu hoàn tiền mặt)
     let shiftAdjusted = false;
     if (!options.skipShiftRecord && refundMethod === 'CASH') {
@@ -564,6 +585,14 @@ export class OrderReturnService {
         }
       } catch (err) {
         console.warn('Could not record POS exchange net delta to shift:', err.message);
+      }
+    }
+
+    if (newOrder && String(originalOrder.branchId) !== String(newOrder.branchId)) {
+      try {
+        await SettlementService.recordCrossBranchExchange(originalOrder, newOrder);
+      } catch (settleErr) {
+        console.warn('Could not record cross-branch exchange settlement:', settleErr.message);
       }
     }
 

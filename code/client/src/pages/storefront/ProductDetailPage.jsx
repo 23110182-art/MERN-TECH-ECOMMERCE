@@ -21,6 +21,7 @@ import MultiBranchStockBox from '../../features/inventory/components/MultiBranch
 import ProductCard from '../../features/products/components/ProductCard.jsx';
 import AccessoryRecommendations from '../../features/products/components/AccessoryRecommendations.jsx';
 import productService from '../../features/products/services/productService.js';
+import reviewService from '../../features/reviews/services/reviewService.js';
 import { createCartItem } from '../../features/products/services/productAdapter.js';
 import { addToCart } from '../../store/slices/cartSlice.js';
 import { addToCompare } from '../../store/slices/compareSlice.js';
@@ -38,6 +39,8 @@ export const ProductDetailPage = () => {
   const [toastInfo, setToastInfo] = useState(null);
   const [relatedProducts, setRelatedProducts] = useState([]);
   const [stockSummary, setStockSummary] = useState({ totalStock: null, branches: [] });
+  const [productReviews, setProductReviews] = useState([]);
+  const [reviewSummary, setReviewSummary] = useState({ totalReviews: 0, avgRating: 0 });
 
   const defaultOptions = useMemo(() => {
     const defaultSku = product?.skus?.find((s) => s.isDefault) || product?.skus?.[0];
@@ -144,8 +147,12 @@ export const ProductDetailPage = () => {
 
   const handleReserveClickCollect = () => {
     if (!product || !isVariantAvailable || isOutOfStockAllBranches) return;
-    const branchId = selectedBranch?.branchId || selectedBranch?._id || '';
-    const branchName = selectedBranch?.branchName || selectedBranch?.name || 'TechOne Q1 Flagship';
+    const effectiveBranch =
+      selectedBranch ||
+      (stockSummary.branches || []).find((b) => Number(b.quantity || 0) > 0) ||
+      null;
+    const branchId = effectiveBranch?.branchId || effectiveBranch?._id || '';
+    const branchName = effectiveBranch?.branchName || effectiveBranch?.name || 'Showroom TechOne';
     const item = createCartItem({
       product,
       activeSku,
@@ -156,14 +163,14 @@ export const ProductDetailPage = () => {
       pickupBranchId: branchId,
     });
     dispatch(addToCart(item));
-    if (selectedBranch) {
+    if (effectiveBranch && branchId) {
       try {
         localStorage.setItem(
           'techone_selected_branch',
           JSON.stringify({
             _id: branchId,
             name: branchName,
-            address: selectedBranch.address || '',
+            address: effectiveBranch.address || '',
           })
         );
       } catch {
@@ -182,13 +189,14 @@ export const ProductDetailPage = () => {
   useEffect(() => {
     if (!product) return;
     let isMounted = true;
+    const pid = product._id || product.id;
     productService
       .getProducts({ category: product.category, limit: 5 })
       .then((res) => {
         if (isMounted) {
           const list = res.products || [];
           const filtered = list
-            .filter((p) => (p._id || p.id) !== (product._id || product.id))
+            .filter((p) => (p._id || p.id) !== pid)
             .slice(0, 4);
           setRelatedProducts(filtered);
         }
@@ -198,6 +206,23 @@ export const ProductDetailPage = () => {
           setRelatedProducts([]);
         }
       });
+
+    if (pid) {
+      reviewService
+        .getProductReviews(pid)
+        .then((res) => {
+          if (isMounted) {
+            setProductReviews(res.reviews || []);
+            setReviewSummary(res.summary || { totalReviews: 0, avgRating: 0 });
+          }
+        })
+        .catch(() => {
+          if (isMounted) {
+            setProductReviews([]);
+            setReviewSummary({ totalReviews: 0, avgRating: 0 });
+          }
+        });
+    }
 
     return () => {
       isMounted = false;
@@ -266,10 +291,18 @@ export const ProductDetailPage = () => {
           </h1>
 
           <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span className="flex items-center gap-1 font-bold text-amber-500">
+            <button
+              type="button"
+              onClick={() => setActiveTab('reviews')}
+              className="flex items-center gap-1 font-bold text-amber-500 hover:text-amber-600 cursor-pointer"
+            >
               <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
-              <span>4.9 (286 đánh giá)</span>
-            </span>
+              <span>
+                {reviewSummary.totalReviews > 0
+                  ? `${reviewSummary.avgRating} (${reviewSummary.totalReviews} đánh giá)`
+                  : 'Chưa có đánh giá'}
+              </span>
+            </button>
             <span>•</span>
             <span className="font-mono font-semibold text-slate-700">SKU: {currentSkuCode}</span>
           </div>
@@ -476,16 +509,80 @@ export const ProductDetailPage = () => {
           >
             Mô tả sản phẩm
           </button>
+          <button
+            onClick={() => setActiveTab('reviews')}
+            className={`text-sm font-bold pb-2 transition-colors cursor-pointer border-b-2 -mb-4.5 ${
+              activeTab === 'reviews'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
+          >
+            Đánh giá khách hàng ({reviewSummary.totalReviews})
+          </button>
         </div>
 
         {activeTab === 'specs' ? (
           <SpecsTable attributes={product.attributes} />
-        ) : (
+        ) : activeTab === 'desc' ? (
           <div className="prose prose-sm max-w-none text-slate-600 leading-relaxed">
             <p className="text-base font-semibold text-slate-900 mb-3">
               {product.name} — Trải nghiệm đỉnh cao thế hệ mới
             </p>
             <p>{product.description}</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {productReviews.length === 0 ? (
+              <p className="text-sm text-slate-500 py-6 text-center">
+                Chưa có đánh giá nào từ khách hàng đã mua sản phẩm này.
+              </p>
+            ) : (
+              productReviews.map((rv) => (
+                <div
+                  key={rv._id}
+                  className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{rv.customerName}</span>
+                      {rv.branchName && (
+                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                          Mua tại {rv.branchName}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-xs text-slate-400">
+                      {new Date(rv.createdAt).toLocaleDateString('vi-VN')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 text-amber-500">
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <Star
+                        key={idx}
+                        className={`w-3.5 h-3.5 ${
+                          idx < Number(rv.rating || 0)
+                            ? 'fill-amber-400 text-amber-400'
+                            : 'text-slate-300'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  {rv.comment && <p className="text-sm text-slate-700">{rv.comment}</p>}
+                  {Array.isArray(rv.tags) && rv.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {rv.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="text-[11px] px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
           </div>
         )}
       </div>

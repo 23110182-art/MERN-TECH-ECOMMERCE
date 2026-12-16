@@ -43,6 +43,7 @@ export class RosterController {
     const meta = {
       lat: req.body?.lat,
       lng: req.body?.lng,
+      reason: req.body?.reason,
       ip: req.ip,
       userAgent: req.get('user-agent') || ''
     };
@@ -55,7 +56,7 @@ export class RosterController {
   });
 
   static checkOutShift = catchAsync(async (req, res) => {
-    const schedule = await RosterService.checkOutShift(req.params.id, req.user);
+    const schedule = await RosterService.checkOutShift(req.params.id, req.user, req.body || {});
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Check-out kết ca thành công',
@@ -77,6 +78,15 @@ export class RosterController {
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Đã xử lý yêu cầu đổi ca thành công',
+      data: { schedule }
+    });
+  });
+
+  static markAbsent = catchAsync(async (req, res) => {
+    const schedule = await RosterService.markAbsent(req.params.id, req.body, req.user);
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Đã đánh dấu nhân viên vắng mặt (ABSENT)',
       data: { schedule }
     });
   });

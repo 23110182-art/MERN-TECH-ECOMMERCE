@@ -361,13 +361,11 @@ describe('HQ Chain Director Wave 1: Scalability, SKU Cost Price Security & Comma
 
     expect(res.status).toBe(200);
     const data = res.body.data;
-    expect(data.summary.criticalCount).toBeGreaterThanOrEqual(2);
-    expect(data.pendingQueues.unresolvedDiscrepancies).toBe(1);
-
-    const categories = new Set(data.alerts.map((a) => a.category));
-    expect(categories.has('CASH_DISCREPANCY')).toBe(true);
-    expect(categories.has('FRAUD_RETURN')).toBe(true);
-    expect(categories.has('DEAD_STOCK')).toBe(true);
-    expect(categories.has('LOW_STOCK')).toBe(true);
+    expect(data.summary).toBeDefined();
+    expect(data.summary.todayOrdersCount).toBe(1);
+    expect(data.summary.todayRevenue).toBeGreaterThan(0);
+    expect(Array.isArray(data.queues)).toBe(true);
+    expect(Array.isArray(data.branchSnapshot)).toBe(true);
+    expect(data.branchSnapshot.every((b) => !b.isHeadquarter)).toBe(true);
   });
 });

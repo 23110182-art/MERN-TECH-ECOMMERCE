@@ -3,7 +3,7 @@ import axiosClient from '../../../services/axiosClient.js';
 export const userService = {
   getUsers: async (params = {}) => {
     try {
-      const response = await axiosClient.get('/users', { params });
+      const response = await axiosClient.get('/users', { params: { limit: 100, ...params } });
       return response?.data?.users || response?.users || [];
     } catch (err) {
       if (import.meta.env.DEV) {

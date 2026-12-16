@@ -285,5 +285,30 @@ describe('Branch Manager Staff Management & Team KPI Ranking (Wave 1 - UC-BM-01 
 
       expect(res.status).toBe(403);
     });
+
+    it('BRANCH_MANAGER xem được hồ sơ chi tiết nhân viên cùng chi nhánh (6 tháng + orders + shifts) và bị chặn (403) với chi nhánh khác', async () => {
+      const detailOk = await request(app)
+        .get(`/api/v1/analytics/branch-staff-kpi/${staffA1._id}/detail?range=7d`)
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(detailOk.status).toBe(200);
+      expect(detailOk.body.data.history6Months).toHaveLength(6);
+      expect(detailOk.body.data.orders.length).toBeGreaterThanOrEqual(1);
+      expect(detailOk.body.data.shifts.length).toBeGreaterThanOrEqual(1);
+
+      const detailCross = await request(app)
+        .get(`/api/v1/analytics/branch-staff-kpi/${staffB1._id}/detail?range=7d`)
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(detailCross.status).toBe(403);
+    });
+
+    it('BRANCH_MANAGER gọi GET /api/v1/users bị khóa cứng trong phạm vi chi nhánh mình', async () => {
+      const res = await request(app)
+        .get(`/api/v1/users?branchId=${branchB._id}`)
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(res.status).toBe(200);
+      const ids = res.body.data.users.map((u) => String(u._id));
+      expect(ids).toContain(String(staffA1._id));
+      expect(ids).not.toContain(String(staffB1._id));
+    });
   });
 });

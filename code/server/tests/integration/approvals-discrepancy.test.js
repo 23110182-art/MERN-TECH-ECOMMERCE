@@ -493,5 +493,76 @@ describe('Branch Manager Wave 2: Cash Monitor, Discrepancy Resolution & Privileg
       expect(staffAlerts.body.data.mode).toBe('STAFF_DECISIONS');
       expect(staffAlerts.body.data.pendingCount).toBe(1);
     });
+
+    it('BRANCH_MANAGER mặc định chỉ xem phiếu cấp BRANCH_MANAGER, có thể chuyển sang EXECUTIVE và tìm kiếm ?search=', async () => {
+      await ApprovalRequest.create({
+        requestCode: 'APR-W4-EXEC-HIDDEN-LIST',
+        type: APPROVAL_TYPES.EXECUTIVE_EXPENSE,
+        approvalLevel: APPROVAL_LEVELS.EXECUTIVE,
+        branchId: branchA._id,
+        requestedBy: { userId: managerA._id, fullName: managerA.fullName, role: managerA.role },
+        targetModel: 'BranchExpense',
+        targetId: new mongoose.Types.ObjectId(),
+        targetCode: 'OPEX-HIDDEN-01',
+        estimatedAmount: 15000000,
+        reason: 'Chi phí sửa chữa showroom vượt ngưỡng quản lý',
+        status: APPROVAL_STATUS.PENDING
+      });
+
+      const defaultList = await request(app)
+        .get('/api/v1/approvals')
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(defaultList.status).toBe(200);
+      const defaultCodes = defaultList.body.data.requests.map((item) => item.requestCode);
+      expect(defaultCodes).not.toContain('APR-W4-EXEC-HIDDEN-LIST');
+
+      const execList = await request(app)
+        .get('/api/v1/approvals?approvalLevel=EXECUTIVE')
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(execList.status).toBe(200);
+      const execCodes = execList.body.data.requests.map((item) => item.requestCode);
+      expect(execCodes).toContain('APR-W4-EXEC-HIDDEN-LIST');
+
+      const searchRes = await request(app)
+        .get('/api/v1/approvals?approvalLevel=EXECUTIVE&search=OPEX-HIDDEN-01')
+        .set('Authorization', `Bearer ${managerAToken}`);
+      expect(searchRes.status).toBe(200);
+      expect(searchRes.body.data.requests).toHaveLength(1);
+      expect(searchRes.body.data.requests[0].requestCode).toBe('APR-W4-EXEC-HIDDEN-LIST');
+    });
+
+    it('PATCH /api/v1/approvals/:id/cancel cho phép người tạo tự hủy phiếu PENDING, chặn người khác (403) và chặn hủy phiếu đã xử lý (400)', async () => {
+      const created = await request(app)
+        .post('/api/v1/approvals')
+        .set('Authorization', `Bearer ${staffAToken}`)
+        .send({
+          type: APPROVAL_TYPES.LARGE_CASH_OUT,
+          targetId: openShift._id.toString(),
+          reason: 'Chi tạm ứng giao hàng nội bộ',
+          payload: { category: 'Vận chuyển', amount: 1500000 }
+        });
+      expect(created.status).toBe(201);
+      const reqId = created.body.data.request._id;
+
+      const otherCancel = await request(app)
+        .patch(`/api/v1/approvals/${reqId}/cancel`)
+        .set('Authorization', `Bearer ${managerBToken}`)
+        .send({ reviewNote: 'Hủy hộ chi nhánh khác' });
+      expect(otherCancel.status).toBe(403);
+
+      const selfCancel = await request(app)
+        .patch(`/api/v1/approvals/${reqId}/cancel`)
+        .set('Authorization', `Bearer ${staffAToken}`)
+        .send({ reviewNote: 'Nhập nhầm số tiền chi' });
+      expect(selfCancel.status).toBe(200);
+      expect(selfCancel.body.data.request.status).toBe(APPROVAL_STATUS.CANCELLED);
+      expect(selfCancel.body.data.request.reviewNote).toBe('Nhập nhầm số tiền chi');
+
+      const cancelAgain = await request(app)
+        .patch(`/api/v1/approvals/${reqId}/cancel`)
+        .set('Authorization', `Bearer ${staffAToken}`)
+        .send({ reviewNote: 'Hủy lại' });
+      expect(cancelAgain.status).toBe(400);
+    });
   });
 });

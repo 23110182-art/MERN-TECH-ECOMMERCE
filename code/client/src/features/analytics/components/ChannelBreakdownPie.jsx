@@ -1,12 +1,7 @@
 import { ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 
-const CHANNEL_DATA = [
-  { name: 'B2C Web Online', value: 62, revenue: '11,42 tỷ', color: '#2563EB' },
-  { name: 'Web POS Quầy', value: 38, revenue: '7,00 tỷ', color: '#06B6D4' }
-];
-
 export const ChannelBreakdownPie = ({ data }) => {
-  const channelData = data && data.length > 0 ? data : CHANNEL_DATA;
+  const channelData = Array.isArray(data) ? data : [];
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow-xl text-slate-100">
       <div className="border-b border-slate-800 pb-3">
@@ -14,7 +9,9 @@ export const ChannelBreakdownPie = ({ data }) => {
         <p className="text-xs text-slate-400 mt-0.5">Tỷ trọng doanh thu giữa Online và Offline quầy</p>
       </div>
 
-      <div className="flex items-center gap-4">
+      {channelData.length === 0 ? (
+        <p className="py-8 text-center text-xs text-slate-500">Chưa có dữ liệu trong kỳ đã chọn.</p>
+      ) : <div className="flex items-center gap-4">
         {/* Donut Chart */}
         <div className="w-28 h-28 shrink-0">
           <ResponsiveContainer width="100%" height="100%">
@@ -47,11 +44,8 @@ export const ChannelBreakdownPie = ({ data }) => {
               </div>
             </div>
           ))}
-          <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-800 leading-snug">
-            Kênh trực tuyến tăng trưởng mạnh nhờ chương trình giao hàng hỏa tốc 2 giờ.
-          </p>
         </div>
-      </div>
+      </div>}
     </div>
   );
 };

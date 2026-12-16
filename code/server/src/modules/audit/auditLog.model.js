@@ -8,10 +8,13 @@ export const AUDIT_ACTIONS = {
   TRANSFER_CREATE: 'TRANSFER_CREATE',
   TRANSFER_RECEIVE: 'TRANSFER_RECEIVE',
   TRANSFER_CANCEL: 'TRANSFER_CANCEL',
+  TRANSFER_DISCREPANCY_RESOLVE: 'TRANSFER_DISCREPANCY_RESOLVE',
   STOCKTAKE_COMPLETE: 'STOCKTAKE_COMPLETE',
   TRANSFER_REQUEST_CREATE: 'TRANSFER_REQUEST_CREATE',
   TRANSFER_REQUEST_APPROVE: 'TRANSFER_REQUEST_APPROVE',
   RMA_OUTBOUND_CREATE: 'RMA_OUTBOUND_CREATE',
+  RMA_OUTBOUND_COMPLETE: 'RMA_OUTBOUND_COMPLETE',
+  SERIAL_MARK_DEFECTIVE: 'SERIAL_MARK_DEFECTIVE',
 
   // Ca & Tiền mặt
   POS_SHIFT_OPEN: 'POS_SHIFT_OPEN',
@@ -24,17 +27,21 @@ export const AUDIT_ACTIONS = {
   APPROVAL_REQUEST_CREATE: 'APPROVAL_REQUEST_CREATE',
   APPROVAL_REQUEST_APPROVE: 'APPROVAL_REQUEST_APPROVE',
   APPROVAL_REQUEST_REJECT: 'APPROVAL_REQUEST_REJECT',
+  APPROVAL_REQUEST_CANCEL: 'APPROVAL_REQUEST_CANCEL',
 
   // Đơn hàng & Bán lẻ
   ORDER_POS_CHECKOUT: 'ORDER_POS_CHECKOUT',
   ORDER_CANCEL: 'ORDER_CANCEL',
   ORDER_VOID: 'ORDER_VOID',
+  ORDER_ALLOCATE: 'ORDER_ALLOCATE',
   ORDER_DISPATCH: 'ORDER_DISPATCH',
   ORDER_COMPLETE: 'ORDER_COMPLETE',
   ORDER_RETURN: 'ORDER_RETURN',
 
   // Kế toán & Bù trừ công nợ
   SETTLEMENT_PAYMENT: 'SETTLEMENT_PAYMENT',
+  SETTLEMENT_DISCREPANCY_REPORT: 'SETTLEMENT_DISCREPANCY_REPORT',
+  SETTLEMENT_DISCREPANCY_RESOLVE: 'SETTLEMENT_DISCREPANCY_RESOLVE',
 
   // Quản trị người dùng & Phân quyền
   USER_ROLE_CHANGE: 'USER_ROLE_CHANGE',
@@ -47,6 +54,10 @@ export const AUDIT_ACTIONS = {
   // Lịch ca & Chấm công (UC-BM-09)
   ROSTER_ASSIGN: 'ROSTER_ASSIGN',
   ROSTER_SWAP_REVIEW: 'ROSTER_SWAP_REVIEW',
+  ROSTER_PROXY_CHECKIN: 'ROSTER_PROXY_CHECKIN',
+  ROSTER_PROXY_CHECKOUT: 'ROSTER_PROXY_CHECKOUT',
+  ROSTER_MARK_ABSENT: 'ROSTER_MARK_ABSENT',
+  ROSTER_REMOVE: 'ROSTER_REMOVE',
 
   // Quản trị Chuỗi HQ (SUPER_ADMIN)
   BRANCH_CREATE: 'BRANCH_CREATE',
@@ -196,7 +207,14 @@ auditLogSchema.index({ severity: 1, timestamp: -1 });
 auditLogSchema.index({ 'target.model': 1, 'target.entityId': 1, timestamp: -1 });
 auditLogSchema.index({ 'actor.userId': 1, timestamp: -1 });
 
-// Khóa bất biến (Tamper-proof): Chặn mọi thao tác sửa hoặc xóa nhật ký
+// Bảo vệ append-only ở tầng Mongoose; quyền trực tiếp trên MongoDB vẫn cần giới hạn riêng.
+auditLogSchema.pre('save', function (next) {
+  if (!this.isNew) {
+    return next(new Error('Sổ nhật ký kiểm toán (AuditLog) chỉ cho phép ghi thêm, không thể lưu chỉnh sửa.'));
+  }
+  return next();
+});
+
 auditLogSchema.pre('updateOne', function (next) {
   next(new Error('Sổ nhật ký kiểm toán (AuditLog) là bất biến, nghiêm cấm chỉnh sửa dữ liệu.'));
 });

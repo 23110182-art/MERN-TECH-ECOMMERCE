@@ -109,6 +109,8 @@ export const updateProfileSchema = z.object({
         recipientName: z.string().trim().optional().default(''),
         phone: z.string().trim().optional().default(''),
         address: z.string().trim().min(3, 'Địa chỉ không được để trống'),
+        lat: z.number().min(-90).max(90).nullable().optional(),
+        lng: z.number().min(-180).max(180).nullable().optional(),
         isDefault: z.boolean().optional().default(false)
       })
     )

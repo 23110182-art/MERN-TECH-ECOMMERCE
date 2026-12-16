@@ -11,10 +11,25 @@ import {
   LogOut,
   ArrowLeftRight,
   Trash2,
-  RefreshCw
+  RefreshCw,
+  UserX,
+  Download
 } from 'lucide-react';
 import rosterService from '../../features/roster/services/rosterService.js';
 import { getCurrentPositionOptional } from '../../utils/geoHelper.js';
+
+const extractErrMsg = (err, fallback) =>
+  err?.response?.data?.error?.message || err?.response?.data?.message || err?.message || fallback;
+
+function parseTimeToDecimalHours(timeStr, fallbackHour) {
+  if (!timeStr || typeof timeStr !== 'string') return fallbackHour;
+  const parts = timeStr.split(':');
+  if (parts.length !== 2) return fallbackHour;
+  const hh = Number(parts[0]);
+  const mm = Number(parts[1]);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return fallbackHour;
+  return hh + mm / 60;
+}
 
 const SHIFT_LABEL = {
   MORNING: {
@@ -40,8 +55,83 @@ const SHIFT_LABEL = {
     endHour: 20,
     badge: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
     blockCls: 'bg-amber-950/80 border-amber-500/50 hover:border-amber-400'
+  },
+  CUSTOM: {
+    name: 'Ca Linh Động',
+    hours: 'Tùy chỉnh',
+    startHour: 9,
+    endHour: 18,
+    badge: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
+    blockCls: 'bg-purple-950/85 border-purple-500/50 hover:border-purple-400'
   }
 };
+
+function getShiftDisplayMeta(sh) {
+  if (!sh) return SHIFT_LABEL.MORNING;
+  if (sh.shiftType === 'CUSTOM') {
+    const startStr = sh.customStartTime || '09:00';
+    const endStr = sh.customEndTime || '18:00';
+    const startHour = parseTimeToDecimalHours(startStr, 9);
+    const endHour = Math.max(startHour + 0.5, parseTimeToDecimalHours(endStr, 18));
+    return {
+      ...SHIFT_LABEL.CUSTOM,
+      hours: `${startStr} - ${endStr}`,
+      startHour,
+      endHour
+    };
+  }
+  return SHIFT_LABEL[sh.shiftType] || SHIFT_LABEL.MORNING;
+}
+
+function layoutDayShifts(shifts) {
+  const enriched = [...shifts]
+    .map((sh) => {
+      const meta = getShiftDisplayMeta(sh);
+      return { sh, meta, start: meta.startHour, end: meta.endHour };
+    })
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const clusters = [];
+  let currentCluster = [];
+  let clusterEnd = -Infinity;
+
+  for (const item of enriched) {
+    if (currentCluster.length === 0 || item.start < clusterEnd) {
+      currentCluster.push(item);
+      clusterEnd = Math.max(clusterEnd, item.end);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [item];
+      clusterEnd = item.end;
+    }
+  }
+  if (currentCluster.length > 0) clusters.push(currentCluster);
+
+  const positioned = [];
+  for (const cluster of clusters) {
+    const colEndTimes = [];
+    const itemsWithCol = cluster.map((item) => {
+      let colIndex = colEndTimes.findIndex((endT) => endT <= item.start);
+      if (colIndex === -1) {
+        colIndex = colEndTimes.length;
+        colEndTimes.push(item.end);
+      } else {
+        colEndTimes[colIndex] = item.end;
+      }
+      return { ...item, colIndex };
+    });
+    const colCount = Math.max(1, colEndTimes.length);
+    for (const item of itemsWithCol) {
+      positioned.push({
+        ...item,
+        colCount,
+        widthPct: 100 / colCount,
+        leftPct: (item.colIndex * 100) / colCount
+      });
+    }
+  }
+  return positioned;
+}
 
 const CALENDAR_START_HOUR = 7;
 const CALENDAR_END_HOUR = 23;
@@ -68,7 +158,8 @@ const ATT_META = {
   SCHEDULED: { label: 'Đã xếp lịch', cls: 'bg-slate-800 text-slate-300' },
   CHECKED_IN: { label: 'Đang trực', cls: 'bg-emerald-500/20 text-emerald-300' },
   LATE: { label: 'Đi muộn', cls: 'bg-amber-500/20 text-amber-300' },
-  COMPLETED: { label: 'Hoàn tất', cls: 'bg-blue-500/20 text-blue-300' }
+  COMPLETED: { label: 'Hoàn tất', cls: 'bg-blue-500/20 text-blue-300' },
+  ABSENT: { label: 'Vắng mặt', cls: 'bg-rose-500/20 text-rose-300' }
 };
 
 function getMondayOfWeek(offsetWeeks = 0) {
@@ -111,6 +202,8 @@ export const BranchRosterPage = () => {
   const [assignStaffId, setAssignStaffId] = useState('');
   const [assignDate, setAssignDate] = useState(() => toYmd(new Date()));
   const [assignShiftType, setAssignShiftType] = useState('MORNING');
+  const [assignCustomStart, setAssignCustomStart] = useState('17:00');
+  const [assignCustomEnd, setAssignCustomEnd] = useState('21:00');
 
   // Swap modal state
   const [swapTargetShift, setSwapTargetShift] = useState(null);
@@ -118,8 +211,18 @@ export const BranchRosterPage = () => {
   const [swapTargetScheduleId, setSwapTargetScheduleId] = useState('');
   const [swapDesiredDate, setSwapDesiredDate] = useState('');
   const [swapDesiredShiftType, setSwapDesiredShiftType] = useState('MORNING');
+  const [swapDesiredCustomStart, setSwapDesiredCustomStart] = useState('17:00');
+  const [swapDesiredCustomEnd, setSwapDesiredCustomEnd] = useState('21:00');
   const [swapNote, setSwapNote] = useState('');
   const [swapReplacementId, setSwapReplacementId] = useState('');
+
+  // Reject swap modal state
+  const [rejectSwapTarget, setRejectSwapTarget] = useState(null);
+  const [rejectSwapNote, setRejectSwapNote] = useState('');
+
+  // Proxy check-in/out modal state
+  const [proxyActionTarget, setProxyActionTarget] = useState(null); // { schedule, action: 'CHECK_IN' | 'CHECK_OUT' }
+  const [proxyReason, setProxyReason] = useState('');
 
   const [busy, setBusy] = useState(false);
 
@@ -179,7 +282,7 @@ export const BranchRosterPage = () => {
         if (!cancelled) {
           setToast({
             type: 'error',
-            message: err?.response?.data?.message || err?.message || 'Lỗi tải lịch phân ca.'
+            message: extractErrMsg(err, 'Lỗi tải lịch phân ca.')
           });
           setLoadedKey(requestKey);
         }
@@ -192,44 +295,91 @@ export const BranchRosterPage = () => {
   const handleAssignShift = async (e) => {
     e.preventDefault();
     if (!assignStaffId) return;
+    if (assignShiftType === 'CUSTOM' && (!assignCustomStart || !assignCustomEnd || assignCustomEnd <= assignCustomStart)) {
+      notify('error', 'Ca linh động cần giờ kết thúc sau giờ bắt đầu.');
+      return;
+    }
     setBusy(true);
     try {
       await rosterService.assignShift({
         staffId: assignStaffId,
         dateStr: assignDate,
-        shiftType: assignShiftType
+        shiftType: assignShiftType,
+        ...(assignShiftType === 'CUSTOM'
+          ? { customStartTime: assignCustomStart, customEndTime: assignCustomEnd }
+          : {})
       });
       notify('success', 'Đã xếp ca làm việc thành công.');
       setRefreshTick((t) => t + 1);
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Không thể xếp ca.');
+      notify('error', extractErrMsg(err, 'Không thể xếp ca.'));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCheckIn = async (id) => {
+  const handleCheckIn = async (id, isProxy = false, reason = '') => {
     setBusy(true);
     try {
-      const geo = await getCurrentPositionOptional();
+      const geo = isProxy ? { reason } : await getCurrentPositionOptional();
       await rosterService.checkInShift(id, geo);
-      notify('success', 'Check-in vào ca thành công!');
+      notify('success', isProxy ? 'Đã Check-in hộ nhân viên thành công.' : 'Check-in vào ca thành công!');
       setRefreshTick((t) => t + 1);
+      return true;
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Lỗi Check-in.');
+      notify('error', extractErrMsg(err, 'Lỗi Check-in.'));
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCheckOut = async (id) => {
+  const handleCheckOut = async (id, isProxy = false, reason = '') => {
     setBusy(true);
     try {
-      await rosterService.checkOutShift(id);
-      notify('success', 'Check-out kết ca thành công!');
+      await rosterService.checkOutShift(id, isProxy ? { reason } : {});
+      notify('success', isProxy ? 'Đã Check-out hộ nhân viên thành công.' : 'Check-out kết ca thành công!');
       setRefreshTick((t) => t + 1);
+      return true;
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Lỗi Check-out.');
+      notify('error', extractErrMsg(err, 'Lỗi Check-out.'));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitProxyAction = async (e) => {
+    e.preventDefault();
+    if (!proxyActionTarget) return;
+    const trimmed = proxyReason.trim();
+    if (trimmed.length < 3) {
+      notify('error', 'Vui lòng nhập lý do chấm công hộ (tối thiểu 3 ký tự).');
+      return;
+    }
+    const ok =
+      proxyActionTarget.action === 'CHECK_IN'
+        ? await handleCheckIn(proxyActionTarget.schedule._id, true, trimmed)
+        : await handleCheckOut(proxyActionTarget.schedule._id, true, trimmed);
+    if (ok) {
+      setProxyActionTarget(null);
+      setProxyReason('');
+    }
+  };
+
+  const handleMarkAbsent = async (id) => {
+    if (!window.confirm('Xác nhận đánh dấu nhân viên VẮNG MẶT (ABSENT) cho ca này?')) {
+      return false;
+    }
+    setBusy(true);
+    try {
+      await rosterService.markAbsent(id, { reason: 'Quản lý đánh dấu vắng mặt trên bảng phân ca' });
+      notify('success', 'Đã đánh dấu nhân viên vắng mặt (ABSENT).');
+      setRefreshTick((t) => t + 1);
+      return true;
+    } catch (err) {
+      notify('error', extractErrMsg(err, 'Không thể đánh dấu vắng mặt.'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -249,6 +399,8 @@ export const BranchRosterPage = () => {
     setSwapReplacementId('');
     setSwapDesiredDate(shift.dateStr || '');
     setSwapDesiredShiftType(shift.shiftType === 'MORNING' ? 'AFTERNOON' : 'MORNING');
+    setSwapDesiredCustomStart('17:00');
+    setSwapDesiredCustomEnd('21:00');
     setSwapNote('');
   };
 
@@ -267,6 +419,14 @@ export const BranchRosterPage = () => {
       notify('error', 'Vui lòng chọn ngày và ca muốn chuyển sang.');
       return;
     }
+    if (
+      swapMode === 'CHANGE_SLOT' &&
+      swapDesiredShiftType === 'CUSTOM' &&
+      (!swapDesiredCustomStart || !swapDesiredCustomEnd || swapDesiredCustomEnd <= swapDesiredCustomStart)
+    ) {
+      notify('error', 'Ca linh động cần giờ kết thúc sau giờ bắt đầu.');
+      return;
+    }
     setBusy(true);
     try {
       await rosterService.requestSwap(swapTargetShift._id, {
@@ -275,7 +435,11 @@ export const BranchRosterPage = () => {
         targetScheduleId: swapMode === 'SWAP_WITH_SHIFT' ? swapTargetScheduleId : null,
         targetStaffId: swapMode === 'HANDOVER_TO_STAFF' ? swapReplacementId : null,
         desiredDateStr: swapMode === 'CHANGE_SLOT' ? swapDesiredDate : null,
-        desiredShiftType: swapMode === 'CHANGE_SLOT' ? swapDesiredShiftType : null
+        desiredShiftType: swapMode === 'CHANGE_SLOT' ? swapDesiredShiftType : null,
+        desiredCustomStartTime:
+          swapMode === 'CHANGE_SLOT' && swapDesiredShiftType === 'CUSTOM' ? swapDesiredCustomStart : null,
+        desiredCustomEndTime:
+          swapMode === 'CHANGE_SLOT' && swapDesiredShiftType === 'CUSTOM' ? swapDesiredCustomEnd : null
       });
       setSwapTargetShift(null);
       setSwapNote('');
@@ -284,33 +448,40 @@ export const BranchRosterPage = () => {
       notify('success', 'Đã gửi yêu cầu đổi ca tới Quản lý.');
       setRefreshTick((t) => t + 1);
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Không thể gửi đổi ca.');
+      notify('error', extractErrMsg(err, 'Không thể gửi đổi ca.'));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleReviewSwap = async (id, decision) => {
+  const handleReviewSwap = async (id, decision, reviewNote = '') => {
     setBusy(true);
     try {
-      await rosterService.reviewSwap(id, { decision });
+      await rosterService.reviewSwap(id, { decision, reviewNote });
       notify('success', decision === 'APPROVED' ? 'Đã duyệt yêu cầu đổi ca.' : 'Đã từ chối đổi ca.');
+      setRejectSwapTarget(null);
+      setRejectSwapNote('');
       setRefreshTick((t) => t + 1);
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Lỗi duyệt đổi ca.');
+      notify('error', extractErrMsg(err, 'Lỗi duyệt đổi ca.'));
     } finally {
       setBusy(false);
     }
   };
 
   const handleRemoveShift = async (id) => {
+    if (!window.confirm('Xác nhận XÓA ca làm việc này khỏi lịch tuần?')) {
+      return false;
+    }
     setBusy(true);
     try {
       await rosterService.removeShift(id);
       notify('success', 'Đã xóa ca trực.');
       setRefreshTick((t) => t + 1);
+      return true;
     } catch (err) {
-      notify('error', err?.response?.data?.message || err?.message || 'Không thể xóa ca.');
+      notify('error', extractErrMsg(err, 'Không thể xóa ca.'));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -329,6 +500,78 @@ export const BranchRosterPage = () => {
     });
   }, [schedules, staffFilter, shiftTypeFilter, statusFilter, myUserId]);
 
+  const weeklySummary = useMemo(() => {
+    const byStaff = new Map();
+    for (const sh of filteredSchedules) {
+      const sId = String(sh.staffId?._id || sh.staffId || 'unknown');
+      const sName = sh.staffId?.fullName || 'Nhân viên';
+      if (!byStaff.has(sId)) {
+        byStaff.set(sId, {
+          staffId: sId,
+          fullName: sName,
+          totalShifts: 0,
+          scheduled: 0,
+          checkedIn: 0,
+          late: 0,
+          completed: 0,
+          absent: 0,
+          plannedHours: 0,
+          actualHours: 0
+        });
+      }
+      const row = byStaff.get(sId);
+      row.totalShifts += 1;
+      if (sh.attendanceStatus === 'SCHEDULED') row.scheduled += 1;
+      else if (sh.attendanceStatus === 'CHECKED_IN') row.checkedIn += 1;
+      else if (sh.attendanceStatus === 'LATE') row.late += 1;
+      else if (sh.attendanceStatus === 'COMPLETED') row.completed += 1;
+      else if (sh.attendanceStatus === 'ABSENT') row.absent += 1;
+
+      const meta = getShiftDisplayMeta(sh);
+      row.plannedHours += Math.max(0, meta.endHour - meta.startHour);
+      if (sh.actualCheckInAt && sh.actualCheckOutAt) {
+        const diffHrs = (new Date(sh.actualCheckOutAt).getTime() - new Date(sh.actualCheckInAt).getTime()) / (1000 * 60 * 60);
+        if (Number.isFinite(diffHrs) && diffHrs > 0) row.actualHours += diffHrs;
+      }
+    }
+    return Array.from(byStaff.values()).sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+  }, [filteredSchedules]);
+
+  const handleExportCsv = () => {
+    if (weeklySummary.length === 0) return;
+    const headers = [
+      'Nhân viên',
+      'Tổng ca',
+      'Đã xếp lịch',
+      'Đang trực',
+      'Đi muộn',
+      'Hoàn tất',
+      'Vắng mặt',
+      'Giờ kế hoạch (h)',
+      'Giờ thực tế (h)'
+    ];
+    const rows = weeklySummary.map((r) => [
+      `"${String(r.fullName).replace(/"/g, '""')}"`,
+      r.totalShifts,
+      r.scheduled,
+      r.checkedIn,
+      r.late,
+      r.completed,
+      r.absent,
+      r.plannedHours.toFixed(1),
+      r.actualHours.toFixed(1)
+    ]);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `cham-cong-tuan-${startDate}_${endDate}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
   const nowDt = new Date();
   const todayYmd = toYmd(nowDt);
   const nowHoursFloat = nowDt.getHours() + nowDt.getMinutes() / 60;
@@ -344,10 +587,10 @@ export const BranchRosterPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-400 mb-1">
             <Calendar className="w-4 h-4" />
-            <span>Phân Ca &amp; Chấm Công • UC-BM-09</span>
+            <span>Phân Ca &amp; Chấm Công</span>
           </div>
           <h1 className="text-xl font-black text-white">
-            Lịch Phân Ca Tuần &amp; Chấm Công (Google Calendar View)
+            Lịch Ca &amp; Chấm Công
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
             Tuần từ <strong className="text-slate-200">{weekDays[0].displayDate}</strong> đến{' '}
@@ -390,7 +633,7 @@ export const BranchRosterPage = () => {
               setWeekOffset(getWeekOffsetForDateStr(e.target.value));
             }}
             title="Nhảy nhanh tới tuần chứa ngày này"
-            className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+            className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark] focus:outline-none focus:border-blue-500"
           />
           <button
             type="button"
@@ -409,12 +652,12 @@ export const BranchRosterPage = () => {
           <select
             value={staffFilter}
             onChange={(e) => setStaffFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark] focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            <option value="ALL">Tất cả nhân viên</option>
-            <option value="MINE">Chỉ ca của tôi</option>
+            <option value="ALL" className="bg-slate-900 text-slate-100">Tất cả nhân viên</option>
+            <option value="MINE" className="bg-slate-900 text-slate-100">Chỉ ca của tôi</option>
             {staffList.map((s) => (
-              <option key={s._id} value={s._id}>
+              <option key={s._id} value={s._id} className="bg-slate-900 text-slate-100">
                 {s.fullName}
               </option>
             ))}
@@ -423,24 +666,26 @@ export const BranchRosterPage = () => {
           <select
             value={shiftTypeFilter}
             onChange={(e) => setShiftTypeFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark] focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            <option value="ALL">Mọi khung ca</option>
-            <option value="MORNING">Ca Sáng (08:00 - 14:00)</option>
-            <option value="AFTERNOON">Ca Chiều (14:00 - 22:00)</option>
-            <option value="SPLIT">Ca Gãy (10:00 - 20:00)</option>
+            <option value="ALL" className="bg-slate-900 text-slate-100">Mọi khung ca</option>
+            <option value="MORNING" className="bg-slate-900 text-slate-100">Ca Sáng (08:00 - 14:00)</option>
+            <option value="AFTERNOON" className="bg-slate-900 text-slate-100">Ca Chiều (14:00 - 22:00)</option>
+            <option value="SPLIT" className="bg-slate-900 text-slate-100">Ca Gãy (10:00 - 20:00)</option>
+            <option value="CUSTOM" className="bg-slate-900 text-slate-100">Ca Linh Động (Theo giờ)</option>
           </select>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-xl text-slate-200 focus:outline-none focus:border-blue-500 cursor-pointer"
+            className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark] focus:outline-none focus:border-blue-500 cursor-pointer"
           >
-            <option value="ALL">Mọi trạng thái</option>
-            <option value="SCHEDULED">Đã xếp lịch</option>
-            <option value="CHECKED_IN">Đang trực</option>
-            <option value="LATE">Đi muộn</option>
-            <option value="COMPLETED">Hoàn tất</option>
+            <option value="ALL" className="bg-slate-900 text-slate-100">Mọi trạng thái</option>
+            <option value="SCHEDULED" className="bg-slate-900 text-slate-100">Đã xếp lịch</option>
+            <option value="CHECKED_IN" className="bg-slate-900 text-slate-100">Đang trực</option>
+            <option value="LATE" className="bg-slate-900 text-slate-100">Đi muộn</option>
+            <option value="COMPLETED" className="bg-slate-900 text-slate-100">Hoàn tất</option>
+            <option value="ABSENT" className="bg-slate-900 text-slate-100">Vắng mặt</option>
           </select>
 
           {(staffFilter !== 'ALL' || shiftTypeFilter !== 'ALL' || statusFilter !== 'ALL') && (
@@ -462,6 +707,7 @@ export const BranchRosterPage = () => {
           <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-sky-500/60" /> Ca Sáng (08-14h)</span>
           <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-indigo-500/60" /> Ca Chiều (14-22h)</span>
           <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-amber-500/60" /> Ca Gãy (10-20h)</span>
+          <span className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-purple-500/60" /> Ca Linh Động</span>
         </div>
       </div>
 
@@ -486,17 +732,17 @@ export const BranchRosterPage = () => {
       {isManagerOrAdmin && (
         <form
           onSubmit={handleAssignShift}
-          className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end"
         >
           <div>
             <label className="text-[11px] text-slate-400 block mb-1">Nhân viên:</label>
             <select
               value={assignStaffId}
               onChange={(e) => setAssignStaffId(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white"
+              className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark]"
             >
               {staffList.map((s) => (
-                <option key={s._id} value={s._id}>
+                <option key={s._id} value={s._id} className="bg-slate-900 text-slate-100">
                   {s.fullName} ({s.role})
                 </option>
               ))}
@@ -509,7 +755,7 @@ export const BranchRosterPage = () => {
               required
               value={assignDate}
               onChange={(e) => setAssignDate(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white"
+              className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark]"
             />
           </div>
           <div>
@@ -517,17 +763,44 @@ export const BranchRosterPage = () => {
             <select
               value={assignShiftType}
               onChange={(e) => setAssignShiftType(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-xs text-white"
+              className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark]"
             >
-              <option value="MORNING">Ca Sáng (08:00 - 14:00)</option>
-              <option value="AFTERNOON">Ca Chiều (14:00 - 22:00)</option>
-              <option value="SPLIT">Ca Gãy (10:00 - 20:00)</option>
+              <option value="MORNING" className="bg-slate-900 text-slate-100">Ca Sáng (08:00 - 14:00)</option>
+              <option value="AFTERNOON" className="bg-slate-900 text-slate-100">Ca Chiều (14:00 - 22:00)</option>
+              <option value="SPLIT" className="bg-slate-900 text-slate-100">Ca Gãy (10:00 - 20:00)</option>
+              <option value="CUSTOM" className="bg-slate-900 text-slate-100">Ca Linh Động (Tùy chỉnh giờ)</option>
             </select>
           </div>
+          {assignShiftType === 'CUSTOM' && (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Từ giờ:</label>
+                <input
+                  type="time"
+                  required
+                  value={assignCustomStart}
+                  onChange={(e) => setAssignCustomStart(e.target.value)}
+                  className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark]"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Đến giờ:</label>
+                <input
+                  type="time"
+                  required
+                  value={assignCustomEnd}
+                  onChange={(e) => setAssignCustomEnd(e.target.value)}
+                  className="w-full px-2.5 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-slate-100 [color-scheme:dark]"
+                />
+              </div>
+            </div>
+          )}
           <button
             type="submit"
             disabled={busy || !assignStaffId}
-            className="py-2 px-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            className={`py-2 px-4 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+              assignShiftType === 'CUSTOM' ? '' : 'lg:col-span-2'
+            }`}
           >
             <Plus className="w-4 h-4" />
             <span>Xếp Ca Làm Việc</span>
@@ -582,7 +855,10 @@ export const BranchRosterPage = () => {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => handleReviewSwap(sw._id, 'REJECTED')}
+                    onClick={() => {
+                      setRejectSwapTarget(sw);
+                      setRejectSwapNote('');
+                    }}
                     className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
                   >
                     Từ chối
@@ -651,9 +927,8 @@ export const BranchRosterPage = () => {
 
               {/* 7 Day Columns */}
               {weekDays.map((day) => {
-                const dayShifts = filteredSchedules
-                  .filter((s) => s.dateStr === day.dateStr)
-                  .sort((a, b) => (SHIFT_LABEL[a.shiftType]?.startHour || 8) - (SHIFT_LABEL[b.shiftType]?.startHour || 8));
+                const dayShifts = filteredSchedules.filter((s) => s.dateStr === day.dateStr);
+                const positionedShifts = layoutDayShifts(dayShifts);
                 const isToday = day.dateStr === todayYmd;
 
                 return (
@@ -690,17 +965,14 @@ export const BranchRosterPage = () => {
                       </div>
                     )}
 
-                    {/* Shift Blocks positioned by hour */}
-                    {dayShifts.map((sh, sIdx) => {
-                      const sMeta = SHIFT_LABEL[sh.shiftType] || SHIFT_LABEL.MORNING;
+                    {/* Shift Blocks positioned by hour & interval overlap */}
+                    {positionedShifts.map(({ sh, meta: sMeta, widthPct, leftPct }) => {
                       const attMeta = ATT_META[sh.attendanceStatus] || ATT_META.SCHEDULED;
                       const isMine = String(sh.staffId?._id || sh.staffId) === String(myUserId);
-                      const topPx = (sMeta.startHour - CALENDAR_START_HOUR) * HOUR_HEIGHT_PX + 2;
-                      const heightPx = Math.max(54, (sMeta.endHour - sMeta.startHour) * HOUR_HEIGHT_PX - 4);
-                      const colCount = Math.min(3, dayShifts.length);
-                      const colIndex = sIdx % colCount;
-                      const widthPct = 100 / colCount;
-                      const leftPct = colIndex * widthPct;
+                      const clampedStart = Math.max(CALENDAR_START_HOUR, sMeta.startHour);
+                      const clampedEnd = Math.min(CALENDAR_END_HOUR, sMeta.endHour);
+                      const topPx = (clampedStart - CALENDAR_START_HOUR) * HOUR_HEIGHT_PX + 2;
+                      const heightPx = Math.max(54, (clampedEnd - clampedStart) * HOUR_HEIGHT_PX - 4);
 
                       return (
                         <div
@@ -738,11 +1010,11 @@ export const BranchRosterPage = () => {
                           </div>
 
                           <div className="flex flex-wrap gap-1 pt-1" onClick={(e) => e.stopPropagation()}>
-                            {(isMine || isManagerOrAdmin) && sh.attendanceStatus === 'SCHEDULED' && (
+                            {isMine && sh.attendanceStatus === 'SCHEDULED' && (
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => handleCheckIn(sh._id)}
+                                onClick={() => handleCheckIn(sh._id, false)}
                                 className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[9px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
                               >
                                 <LogIn className="w-2.5 h-2.5" />
@@ -760,12 +1032,12 @@ export const BranchRosterPage = () => {
                                 Đổi ca
                               </button>
                             )}
-                            {(isMine || isManagerOrAdmin) &&
+                            {isMine &&
                               ['CHECKED_IN', 'LATE'].includes(sh.attendanceStatus) && (
                                 <button
                                   type="button"
                                   disabled={busy}
-                                  onClick={() => handleCheckOut(sh._id)}
+                                  onClick={() => handleCheckOut(sh._id, false)}
                                   className="px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[9px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
                                 >
                                   <LogOut className="w-2.5 h-2.5" />
@@ -784,72 +1056,140 @@ export const BranchRosterPage = () => {
         </div>
       </div>
 
-      {/* Shift Quick Detail & Actions Modal (when clicking a block on Calendar) */}
-      {activeShiftModal && (
-        <div
-          onClick={() => setActiveShiftModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 text-xs"
+      {/* Weekly Attendance Summary Table + CSV Export */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-white">Tổng hợp chấm công tuần ({startDate} → {endDate})</h2>
+            <p className="text-[11px] text-slate-400">
+              Thống kê số ca, đi muộn, vắng mặt và tổng giờ làm việc theo nhân sự trong bộ lọc hiện tại.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={weeklySummary.length === 0}
+            onClick={handleExportCsv}
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-white">
-                  {SHIFT_LABEL[activeShiftModal.shiftType]?.name} • {activeShiftModal.dateStr}
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  {SHIFT_LABEL[activeShiftModal.shiftType]?.hours}
-                </p>
-              </div>
-              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${ATT_META[activeShiftModal.attendanceStatus]?.cls}`}>
-                {ATT_META[activeShiftModal.attendanceStatus]?.label}
-              </span>
-            </div>
+            <Download className="w-3.5 h-3.5 text-cyan-400" />
+            Xuất CSV Chấm Công
+          </button>
+        </div>
+        {weeklySummary.length === 0 ? (
+          <p className="text-xs text-slate-500 py-3 text-center">Chưa có dữ liệu ca làm việc trong tuần này.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-800 text-[11px] text-slate-400 uppercase">
+                  <th className="py-2 px-3">Nhân viên</th>
+                  <th className="py-2 px-2 text-center">Tổng ca</th>
+                  <th className="py-2 px-2 text-center">Hoàn tất</th>
+                  <th className="py-2 px-2 text-center">Đang trực</th>
+                  <th className="py-2 px-2 text-center">Đi muộn</th>
+                  <th className="py-2 px-2 text-center">Vắng mặt</th>
+                  <th className="py-2 px-2 text-right">Giờ kế hoạch</th>
+                  <th className="py-2 px-3 text-right">Giờ thực tế</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {weeklySummary.map((row) => (
+                  <tr key={row.staffId} className="hover:bg-slate-800/30">
+                    <td className="py-2 px-3 font-semibold text-white">{row.fullName}</td>
+                    <td className="py-2 px-2 text-center font-mono text-slate-200">{row.totalShifts}</td>
+                    <td className="py-2 px-2 text-center font-mono text-blue-300">{row.completed}</td>
+                    <td className="py-2 px-2 text-center font-mono text-emerald-300">{row.checkedIn}</td>
+                    <td className="py-2 px-2 text-center font-mono text-amber-300">{row.late}</td>
+                    <td className="py-2 px-2 text-center font-mono text-rose-300">{row.absent}</td>
+                    <td className="py-2 px-2 text-right font-mono text-slate-300">{row.plannedHours.toFixed(1)}h</td>
+                    <td className="py-2 px-3 text-right font-mono text-cyan-300">{row.actualHours.toFixed(1)}h</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
-            <div className="space-y-1.5 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Nhân viên:</span>
-                <span className="font-bold text-white">{activeShiftModal.staffId?.fullName}</span>
+      {/* Shift Quick Detail & Actions Modal (when clicking a block on Calendar) */}
+      {activeShiftModal && (() => {
+        const modalShiftMeta = getShiftDisplayMeta(activeShiftModal);
+        const isModalMine = String(activeShiftModal.staffId?._id || activeShiftModal.staffId) === String(myUserId);
+        return (
+          <div
+            onClick={() => setActiveShiftModal(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 text-xs"
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    {modalShiftMeta.name} • {activeShiftModal.dateStr}
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    {modalShiftMeta.hours}
+                  </p>
+                </div>
+                <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${ATT_META[activeShiftModal.attendanceStatus]?.cls}`}>
+                  {ATT_META[activeShiftModal.attendanceStatus]?.label}
+                </span>
               </div>
-              {activeShiftModal.actualCheckInAt && (
+
+              <div className="space-y-1.5 bg-slate-950 p-3.5 rounded-xl border border-slate-800">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Check-in thực tế:</span>
-                  <span className="font-mono text-emerald-400">
-                    {new Date(activeShiftModal.actualCheckInAt).toLocaleString('vi-VN')}
-                  </span>
+                  <span className="text-slate-400">Nhân viên:</span>
+                  <span className="font-bold text-white">{activeShiftModal.staffId?.fullName}</span>
                 </div>
-              )}
-              {activeShiftModal.actualCheckOutAt && (
-                <div className="flex justify-between">
-                  <span className="text-slate-400">Check-out thực tế:</span>
-                  <span className="font-mono text-blue-400">
-                    {new Date(activeShiftModal.actualCheckOutAt).toLocaleString('vi-VN')}
-                  </span>
-                </div>
-              )}
-              {activeShiftModal.checkInMeta?.distanceMeters !== null &&
-                activeShiftModal.checkInMeta?.distanceMeters !== undefined && (
+                {activeShiftModal.actualCheckInAt && (
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Khoảng cách GPS lúc Check-in:</span>
-                    <span className="font-mono text-cyan-300">
-                      {activeShiftModal.checkInMeta.distanceMeters} m
+                    <span className="text-slate-400">Check-in thực tế:</span>
+                    <span className="font-mono text-emerald-400">
+                      {new Date(activeShiftModal.actualCheckInAt).toLocaleString('vi-VN')}
                     </span>
                   </div>
                 )}
-            </div>
+                {activeShiftModal.actualCheckOutAt && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Check-out thực tế:</span>
+                    <span className="font-mono text-blue-400">
+                      {new Date(activeShiftModal.actualCheckOutAt).toLocaleString('vi-VN')}
+                    </span>
+                  </div>
+                )}
+                {activeShiftModal.checkInMeta?.distanceMeters !== null &&
+                  activeShiftModal.checkInMeta?.distanceMeters !== undefined && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Khoảng cách GPS lúc Check-in:</span>
+                      <span className="font-mono text-cyan-300">
+                        {activeShiftModal.checkInMeta.distanceMeters} m
+                      </span>
+                    </div>
+                  )}
+                {activeShiftModal.proxyCheckInReason && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-400 shrink-0">Lý do Check-in hộ:</span>
+                    <span className="text-amber-300 text-right">{activeShiftModal.proxyCheckInReason}</span>
+                  </div>
+                )}
+                {activeShiftModal.proxyCheckOutReason && (
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-400 shrink-0">Lý do Check-out hộ:</span>
+                    <span className="text-amber-300 text-right">{activeShiftModal.proxyCheckOutReason}</span>
+                  </div>
+                )}
+              </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-              {(String(activeShiftModal.staffId?._id || activeShiftModal.staffId) === String(myUserId) ||
-                isManagerOrAdmin) &&
-                activeShiftModal.attendanceStatus === 'SCHEDULED' && (
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                {isModalMine && activeShiftModal.attendanceStatus === 'SCHEDULED' && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      handleCheckIn(activeShiftModal._id);
-                      setActiveShiftModal(null);
+                    onClick={async () => {
+                      const ok = await handleCheckIn(activeShiftModal._id, false);
+                      if (ok) setActiveShiftModal(null);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -857,15 +1197,28 @@ export const BranchRosterPage = () => {
                     Check-in
                   </button>
                 )}
-              {(String(activeShiftModal.staffId?._id || activeShiftModal.staffId) === String(myUserId) ||
-                isManagerOrAdmin) &&
-                ['CHECKED_IN', 'LATE'].includes(activeShiftModal.attendanceStatus) && (
+                {!isModalMine && isManagerOrAdmin && activeShiftModal.attendanceStatus === 'SCHEDULED' && (
                   <button
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      handleCheckOut(activeShiftModal._id);
+                      setProxyActionTarget({ schedule: activeShiftModal, action: 'CHECK_IN' });
+                      setProxyReason('');
                       setActiveShiftModal(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    Check-in hộ (Quản lý)
+                  </button>
+                )}
+                {isModalMine && ['CHECKED_IN', 'LATE'].includes(activeShiftModal.attendanceStatus) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      const ok = await handleCheckOut(activeShiftModal._id, false);
+                      if (ok) setActiveShiftModal(null);
                     }}
                     className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
@@ -873,46 +1226,78 @@ export const BranchRosterPage = () => {
                     Check-out
                   </button>
                 )}
-              {String(activeShiftModal.staffId?._id || activeShiftModal.staffId) === String(myUserId) &&
-                activeShiftModal.attendanceStatus === 'SCHEDULED' &&
-                activeShiftModal.swapRequest?.status !== 'PENDING' && (
+                {!isModalMine && isManagerOrAdmin && ['CHECKED_IN', 'LATE'].includes(activeShiftModal.attendanceStatus) && (
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => {
-                      openSwapModal(activeShiftModal);
+                      setProxyActionTarget({ schedule: activeShiftModal, action: 'CHECK_OUT' });
+                      setProxyReason('');
                       setActiveShiftModal(null);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                    className="px-3 py-1.5 rounded-xl bg-blue-700/80 hover:bg-blue-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <ArrowLeftRight className="w-3.5 h-3.5" />
-                    Xin đổi ca
+                    <LogOut className="w-3.5 h-3.5" />
+                    Check-out hộ (Quản lý)
                   </button>
                 )}
-              {isManagerOrAdmin && activeShiftModal.attendanceStatus === 'SCHEDULED' && (
+                {isManagerOrAdmin &&
+                  activeShiftModal.attendanceStatus === 'SCHEDULED' &&
+                  activeShiftModal.dateStr <= todayYmd && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        const ok = await handleMarkAbsent(activeShiftModal._id);
+                        if (ok) setActiveShiftModal(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <UserX className="w-3.5 h-3.5" />
+                      Đánh dấu vắng (ABSENT)
+                    </button>
+                  )}
+                {isModalMine &&
+                  activeShiftModal.attendanceStatus === 'SCHEDULED' &&
+                  activeShiftModal.swapRequest?.status !== 'PENDING' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openSwapModal(activeShiftModal);
+                        setActiveShiftModal(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold cursor-pointer inline-flex items-center gap-1"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" />
+                      Xin đổi ca
+                    </button>
+                  )}
+                {isManagerOrAdmin && activeShiftModal.attendanceStatus === 'SCHEDULED' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      const ok = await handleRemoveShift(activeShiftModal._id);
+                      if (ok) setActiveShiftModal(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa ca
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    handleRemoveShift(activeShiftModal._id);
-                    setActiveShiftModal(null);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-bold inline-flex items-center gap-1 cursor-pointer"
+                  onClick={() => setActiveShiftModal(null)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Xóa ca
+                  Đóng
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActiveShiftModal(null)}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
-              >
-                Đóng
-              </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Swap Request Modal */}
       {swapTargetShift && (() => {
@@ -924,7 +1309,12 @@ export const BranchRosterPage = () => {
             !(s.dateStr === swapTargetShift.dateStr && s.shiftType === swapTargetShift.shiftType)
         );
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setSwapTargetShift(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          >
             <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4">
               <div>
                 <h3 className="text-sm font-bold text-white">
@@ -1023,33 +1413,60 @@ export const BranchRosterPage = () => {
                 )}
 
                 {swapMode === 'CHANGE_SLOT' && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Ngày muốn chuyển tới:
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={swapDesiredDate}
-                        onChange={(e) => setSwapDesiredDate(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white"
-                      />
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                          Ngày muốn chuyển tới:
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={swapDesiredDate}
+                          onChange={(e) => setSwapDesiredDate(e.target.value)}
+                          className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                          Khung giờ mới:
+                        </label>
+                        <select
+                          value={swapDesiredShiftType}
+                          onChange={(e) => setSwapDesiredShiftType(e.target.value)}
+                          className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark]"
+                        >
+                          <option value="MORNING" className="bg-slate-900 text-slate-100">Ca Sáng (08:00 - 14:00)</option>
+                          <option value="AFTERNOON" className="bg-slate-900 text-slate-100">Ca Chiều (14:00 - 22:00)</option>
+                          <option value="SPLIT" className="bg-slate-900 text-slate-100">Ca Gãy (10:00 - 20:00)</option>
+                          <option value="CUSTOM" className="bg-slate-900 text-slate-100">Ca Linh Động (Tùy chỉnh)</option>
+                        </select>
+                      </div>
                     </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-300 block mb-1">
-                        Khung giờ mới:
-                      </label>
-                      <select
-                        value={swapDesiredShiftType}
-                        onChange={(e) => setSwapDesiredShiftType(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white"
-                      >
-                        <option value="MORNING">Ca Sáng (08:00 - 14:00)</option>
-                        <option value="AFTERNOON">Ca Chiều (14:00 - 22:00)</option>
-                        <option value="SPLIT">Ca Gãy (10:00 - 20:00)</option>
-                      </select>
-                    </div>
+                    {swapDesiredShiftType === 'CUSTOM' && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-300 block mb-1">Từ giờ:</label>
+                          <input
+                            type="time"
+                            required
+                            value={swapDesiredCustomStart}
+                            onChange={(e) => setSwapDesiredCustomStart(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark]"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[11px] font-semibold text-slate-300 block mb-1">Đến giờ:</label>
+                          <input
+                            type="time"
+                            required
+                            value={swapDesiredCustomEnd}
+                            onChange={(e) => setSwapDesiredCustomEnd(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-slate-100 [color-scheme:dark]"
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1089,6 +1506,137 @@ export const BranchRosterPage = () => {
           </div>
         );
       })()}
+
+      {/* Reject Swap Request Modal (with reviewNote) */}
+      {rejectSwapTarget && (
+        <div
+          onClick={() => setRejectSwapTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-white">Từ chối yêu cầu đổi ca</h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Nhân viên: <strong className="text-slate-200">{rejectSwapTarget.staffId?.fullName}</strong> •{' '}
+                {rejectSwapTarget.dateStr} ({getShiftDisplayMeta(rejectSwapTarget).name})
+              </p>
+            </div>
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                Lý do từ chối (gửi cho nhân viên):
+              </label>
+              <textarea
+                rows={3}
+                value={rejectSwapNote}
+                onChange={(e) => setRejectSwapNote(e.target.value)}
+                placeholder="VD: Ca ngày mai đã đủ nhân sự trực hoặc cần giữ nguyên vị trí..."
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectSwapTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => handleReviewSwap(rejectSwapTarget._id, 'REJECTED', rejectSwapNote.trim())}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+              >
+                Xác nhận từ chối
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Proxy Check-in / Check-out Reason Modal */}
+      {proxyActionTarget && (
+        <div
+          onClick={() => setProxyActionTarget(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
+          <form
+            onSubmit={handleSubmitProxyAction}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 text-xs"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                {proxyActionTarget.action === 'CHECK_IN' ? 'Check-in hộ nhân viên' : 'Check-out hộ nhân viên'}
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Nhân viên: <strong className="text-slate-200">{proxyActionTarget.schedule.staffId?.fullName}</strong> •{' '}
+                {proxyActionTarget.schedule.dateStr} ({getShiftDisplayMeta(proxyActionTarget.schedule).name})
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-400 block">Chọn nhanh lý do phổ biến:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Nhân viên quên chấm công',
+                  'Lỗi thiết bị / GPS tại quầy',
+                  'Mở/đóng quầy gấp phục vụ khách',
+                  'Về sớm do sự cố đột xuất'
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setProxyReason(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] border border-slate-700 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                Lý do chấm công hộ (lưu vào AuditLog):
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={3}
+                value={proxyReason}
+                onChange={(e) => setProxyReason(e.target.value)}
+                placeholder="Nhập lý do cụ thể (tối thiểu 3 ký tự)..."
+                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setProxyActionTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className={`px-4 py-2 rounded-xl text-white font-bold cursor-pointer disabled:opacity-50 ${
+                  proxyActionTarget.action === 'CHECK_IN'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-blue-600 hover:bg-blue-500'
+                }`}
+              >
+                {proxyActionTarget.action === 'CHECK_IN' ? 'Xác nhận Check-in hộ' : 'Xác nhận Check-out hộ'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

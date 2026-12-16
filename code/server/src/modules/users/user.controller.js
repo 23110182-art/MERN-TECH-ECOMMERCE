@@ -5,7 +5,7 @@ import { sendSuccess } from '../../utils/response.js';
 
 export class UserController {
   static getAllUsers = catchAsync(async (req, res) => {
-    const result = await UserService.getUsers(req.query);
+    const result = await UserService.getUsers(req.query, req.user);
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Lấy danh sách người dùng thành công',

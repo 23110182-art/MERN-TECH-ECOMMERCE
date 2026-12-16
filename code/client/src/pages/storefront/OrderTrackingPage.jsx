@@ -71,7 +71,8 @@ export const OrderTrackingPage = () => {
       setSearchParams({ orderCode: code, phone: cleanPhone });
     } catch (err) {
       setError(
-        err.response?.data?.message ||
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
           'Không tìm thấy thông tin đơn hàng phù hợp với mã và số điện thoại đã cung cấp.'
       );
     } finally {
@@ -108,9 +109,11 @@ export const OrderTrackingPage = () => {
 
   const getStepStatus = (stepKey, currentStatus) => {
     if (currentStatus === 'CANCELLED') return 'cancelled';
+    if (['RETURNED', 'PARTIALLY_RETURNED'].includes(currentStatus)) return 'completed';
 
+    const normalizedStatus = currentStatus === 'READY_FOR_PICKUP' ? 'READY_FOR_SHIPPING' : currentStatus;
     const orderStatusOrder = ['PENDING', 'PROCESSING', 'READY_FOR_SHIPPING', 'SHIPPING', 'COMPLETED'];
-    const currentIndex = orderStatusOrder.indexOf(currentStatus);
+    const currentIndex = orderStatusOrder.indexOf(normalizedStatus);
     const stepIndex = orderStatusOrder.indexOf(stepKey);
 
     if (stepIndex < currentIndex) return 'completed';
@@ -119,6 +122,7 @@ export const OrderTrackingPage = () => {
   };
 
   const isClickAndCollect =
+    order?.fulfillmentMethod === 'CLICK_COLLECT' ||
     order?.orderType === 'CLICK_COLLECT' ||
     (typeof order?.customerInfo?.address === 'string' &&
       (order.customerInfo.address.includes('Click & Collect') ||
@@ -244,9 +248,12 @@ export const OrderTrackingPage = () => {
                 >
                   {order.orderStatus === 'PENDING' && 'Tiếp nhận đơn'}
                   {order.orderStatus === 'PROCESSING' && 'Đang chuẩn bị hàng'}
+                  {order.orderStatus === 'READY_FOR_PICKUP' && 'Sẵn sàng nhận tại quầy'}
                   {order.orderStatus === 'READY_FOR_SHIPPING' && 'Sẵn sàng giao / nhận'}
                   {order.orderStatus === 'SHIPPING' && 'Đang vận chuyển'}
                   {order.orderStatus === 'COMPLETED' && 'Đã hoàn tất'}
+                  {order.orderStatus === 'PARTIALLY_RETURNED' && 'Đã trả một phần'}
+                  {order.orderStatus === 'RETURNED' && 'Đã hoàn trả hàng'}
                   {order.orderStatus === 'CANCELLED' && 'Đã hủy đơn'}
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">

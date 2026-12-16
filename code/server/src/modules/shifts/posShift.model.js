@@ -30,11 +30,14 @@ export const VOUCHER_TYPES = {
   OUT: 'OUT'
 };
 
+export const NON_OPEX_CASH_OUT_CATEGORIES = ['Nộp tiền ngân hàng', 'Điều chuyển tiền mặt'];
+
 const cashVoucherSchema = new Schema(
   {
     voucherCode: { type: String, required: true, uppercase: true, trim: true },
     type: { type: String, enum: Object.values(VOUCHER_TYPES), required: true },
     category: { type: String, trim: true, default: 'Chi phí vận hành quầy' },
+    isOpex: { type: Boolean, default: true },
     amount: { type: Number, required: true, min: [1000, 'Số tiền phiếu thu/chi tối thiểu 1.000 ₫'] },
     reason: { type: String, required: true, trim: true },
     performedAt: { type: Date, default: Date.now },

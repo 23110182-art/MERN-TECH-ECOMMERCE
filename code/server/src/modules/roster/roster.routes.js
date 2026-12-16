@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { RosterController } from './roster.controller.js';
-import { assignShiftSchema, swapRequestSchema, reviewSwapSchema } from './roster.dto.js';
+import { assignShiftSchema, swapRequestSchema, reviewSwapSchema, markAbsentSchema } from './roster.dto.js';
 import { validateDto } from '../../middlewares/validate.middleware.js';
 import { protect } from '../../middlewares/auth.middleware.js';
 import { authorize, scopeBranch } from '../../middlewares/rbac.middleware.js';
@@ -36,6 +36,13 @@ router.patch(
   authorize(USER_ROLES.BRANCH_MANAGER, USER_ROLES.SUPER_ADMIN),
   validateDto(reviewSwapSchema),
   RosterController.reviewSwap
+);
+
+router.patch(
+  '/:id/absent',
+  authorize(USER_ROLES.BRANCH_MANAGER, USER_ROLES.SUPER_ADMIN),
+  validateDto(markAbsentSchema),
+  RosterController.markAbsent
 );
 
 export default router;

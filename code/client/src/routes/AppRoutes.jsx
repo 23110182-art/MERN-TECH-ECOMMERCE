@@ -31,7 +31,6 @@ import OrderDetailPage from '../pages/account/OrderDetailPage.jsx';
 import PosPage from '../pages/portal/PosPage.jsx';
 import BranchInventoryPage from '../pages/portal/BranchInventoryPage.jsx';
 import WarrantyReceptionPage from '../pages/portal/WarrantyReceptionPage.jsx';
-import StockTransferPage from '../pages/portal/StockTransferPage.jsx';
 import BranchOrdersPage from '../pages/portal/BranchOrdersPage.jsx';
 
 // HQ Admin & Operations Pages (Phase 3)
@@ -46,14 +45,12 @@ import AuditTrailPage from '../pages/portal/AuditTrailPage.jsx';
 import MyPerformancePage from '../pages/portal/MyPerformancePage.jsx';
 import BranchStaffPage from '../pages/portal/BranchStaffPage.jsx';
 import ManagerApprovalsPage from '../pages/portal/ManagerApprovalsPage.jsx';
-import BranchStocktakePage from '../pages/portal/BranchStocktakePage.jsx';
 import BranchAnalyticsPage from '../pages/portal/BranchAnalyticsPage.jsx';
 import BranchComplaintsPage from '../pages/portal/BranchComplaintsPage.jsx';
 import BranchRosterPage from '../pages/portal/BranchRosterPage.jsx';
 import HqCommandCenterPage from '../pages/portal/HqCommandCenterPage.jsx';
 import HqProcurementPage from '../pages/portal/HqProcurementPage.jsx';
 import HqSupplyChainPage from '../pages/portal/HqSupplyChainPage.jsx';
-import HqFinancePage from '../pages/portal/HqFinancePage.jsx';
 
 const PortalIndexRedirect = () => {
   const user = useSelector((state) => state.auth?.user);
@@ -79,13 +76,12 @@ export const AppRoutes = () => {
           <Route path="my-performance" element={<MyPerformancePage />} />
           <Route path="manager/approvals" element={<ManagerApprovalsPage />} />
           <Route path="branch/roster" element={<BranchRosterPage />} />
-          <Route path="admin/orders-dispatch" element={<OrderDispatchPage />} />
 
           {/* Branch Manager & Super Admin Operations */}
           <Route element={<RoleProtectedRoute allowedRoles={['BRANCH_MANAGER', 'SUPER_ADMIN']} />}>
             <Route path="inventory" element={<BranchInventoryPage />} />
-            <Route path="branch/transfers" element={<StockTransferPage />} />
-            <Route path="branch/stocktaking" element={<BranchStocktakePage />} />
+            <Route path="branch/transfers" element={<Navigate to="/portal/inventory?tab=transfers" replace />} />
+            <Route path="branch/stocktaking" element={<Navigate to="/portal/inventory?tab=stocktakes" replace />} />
             <Route path="branch/complaints" element={<BranchComplaintsPage />} />
             <Route path="settlements" element={<InterBranchSettlementPage />} />
             <Route path="branch/staff" element={<BranchStaffPage />} />
@@ -94,10 +90,10 @@ export const AppRoutes = () => {
 
           {/* HQ Administration & Operations (SUPER_ADMIN Only) */}
           <Route element={<RoleProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>
+            <Route path="admin/orders-dispatch" element={<OrderDispatchPage />} />
             <Route path="hq/command-center" element={<HqCommandCenterPage />} />
             <Route path="hq/procurement" element={<HqProcurementPage />} />
             <Route path="hq/supply-chain" element={<HqSupplyChainPage />} />
-            <Route path="hq/finance" element={<HqFinancePage />} />
             <Route path="admin/import-serials" element={<SerialImportPage />} />
             <Route path="admin/products" element={<AdminProductsPage />} />
             <Route path="admin/branches-rbac" element={<AdminBranchesUsersPage />} />

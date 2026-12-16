@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import {
   WorkSchedule,
+  SHIFT_TYPES,
   SHIFT_TIME_RULES,
   ATTENDANCE_STATUS,
   SWAP_STATUS,
@@ -24,13 +25,66 @@ function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 
 export class RosterService {
+  static parseTimeMinutes(timeStr) {
+    if (!timeStr || typeof timeStr !== 'string') return null;
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(timeStr.trim());
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  }
+
+  static resolveShiftWindow(shiftType, customStartTime = '', customEndTime = '') {
+    if (shiftType === SHIFT_TYPES.CUSTOM) {
+      const startMinutes = this.parseTimeMinutes(customStartTime);
+      const endMinutes = this.parseTimeMinutes(customEndTime);
+      if (startMinutes !== null && endMinutes !== null) {
+        return {
+          label: `Ca Linh Động (${customStartTime} - ${customEndTime})`,
+          startMinutes,
+          endMinutes
+        };
+      }
+      return { label: 'Ca Linh Động', startMinutes: 8 * 60, endMinutes: 17 * 60 };
+    }
+    return SHIFT_TIME_RULES[shiftType] || null;
+  }
+
+  static validateCustomShiftTimes(shiftType, startStr, endStr) {
+    if (shiftType !== SHIFT_TYPES.CUSTOM) {
+      return { customStartTime: '', customEndTime: '' };
+    }
+    const startMinutes = this.parseTimeMinutes(startStr);
+    const endMinutes = this.parseTimeMinutes(endStr);
+    if (startMinutes === null || endMinutes === null) {
+      throw new AppError(
+        'Ca linh động bắt buộc nhập giờ bắt đầu và giờ kết thúc hợp lệ (HH:mm).',
+        400,
+        'CUSTOM_SHIFT_TIME_REQUIRED'
+      );
+    }
+    if (startMinutes < 6 * 60 || endMinutes > 23 * 60 + 59) {
+      throw new AppError(
+        'Khung giờ ca linh động chỉ cho phép trong khoảng 06:00 - 23:59.',
+        400,
+        'CUSTOM_SHIFT_OUT_OF_RANGE'
+      );
+    }
+    if (endMinutes <= startMinutes) {
+      throw new AppError(
+        'Giờ kết thúc ca linh động phải sau giờ bắt đầu.',
+        400,
+        'INVALID_CUSTOM_SHIFT_RANGE'
+      );
+    }
+    return { customStartTime: startStr.trim(), customEndTime: endStr.trim() };
+  }
+
   static populateScheduleQuery(query) {
     return query
       .populate('staffId', 'fullName email phone role')
       .populate('swapRequest.targetStaffId', 'fullName')
       .populate({
         path: 'swapRequest.targetScheduleId',
-        select: 'dateStr shiftType staffId',
+        select: 'dateStr shiftType customStartTime customEndTime staffId',
         populate: { path: 'staffId', select: 'fullName' }
       });
   }
@@ -88,9 +142,19 @@ export class RosterService {
       throw new AppError('Không tìm thấy nhân viên.', 404, 'USER_NOT_FOUND');
     }
 
+    if (!staff.isActive) {
+      throw new AppError('Nhân viên này đã ngừng hoạt động, không thể xếp ca.', 400, 'STAFF_INACTIVE');
+    }
+
     if (staff.branchId?.toString() !== branchId.toString()) {
       throw new AppError('Chỉ được xếp lịch cho nhân sự thuộc cùng chi nhánh.', 403, 'CROSS_BRANCH_FORBIDDEN');
     }
+
+    const { customStartTime, customEndTime } = this.validateCustomShiftTimes(
+      payload.shiftType,
+      payload.customStartTime,
+      payload.customEndTime
+    );
 
     const exists = await WorkSchedule.findOne({
       branchId,
@@ -108,6 +172,8 @@ export class RosterService {
       staffId: payload.staffId,
       dateStr: payload.dateStr,
       shiftType: payload.shiftType,
+      customStartTime,
+      customEndTime,
       assignedById: currentUser.id
     });
 
@@ -121,7 +187,13 @@ export class RosterService {
         name: `Xếp ca ${staff.fullName} (${payload.dateStr})`
       },
       changes: {
-        after: { staffId: payload.staffId, dateStr: payload.dateStr, shiftType: payload.shiftType }
+        after: {
+          staffId: payload.staffId,
+          dateStr: payload.dateStr,
+          shiftType: payload.shiftType,
+          customStartTime,
+          customEndTime
+        }
       }
     });
 
@@ -167,6 +239,18 @@ export class RosterService {
     }
 
     await doc.deleteOne();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.ROSTER_REMOVE,
+      target: {
+        model: 'WorkSchedule',
+        entityId: doc._id,
+        code: `${doc.dateStr}-${doc.shiftType}`,
+        name: `Xóa ca ${doc.dateStr} (${doc.shiftType})`
+      }
+    });
+
     return { deleted: true, id };
   }
 
@@ -184,6 +268,15 @@ export class RosterService {
 
     if (!isOwner && !isManager) {
       throw new AppError('Bạn không thể Check-in hộ lịch ca của người khác.', 403, 'ACCESS_DENIED');
+    }
+
+    const proxyReason = typeof meta.reason === 'string' ? meta.reason.trim() : '';
+    if (!isOwner && isManager && proxyReason.length < 3) {
+      throw new AppError(
+        'Quản lý vui lòng nhập lý do khi Check-in hộ nhân viên (tối thiểu 3 ký tự).',
+        400,
+        'PROXY_REASON_REQUIRED'
+      );
     }
 
     if (doc.attendanceStatus !== ATTENDANCE_STATUS.SCHEDULED) {
@@ -232,12 +325,13 @@ export class RosterService {
       }
     }
 
-    const rule = SHIFT_TIME_RULES[doc.shiftType];
+    const rule = this.resolveShiftWindow(doc.shiftType, doc.customStartTime, doc.customEndTime);
     const isLate =
       doc.dateStr === todayStr && rule && minutesOfDay > rule.startMinutes + 10;
 
     doc.actualCheckInAt = now;
     doc.attendanceStatus = isLate ? ATTENDANCE_STATUS.LATE : ATTENDANCE_STATUS.CHECKED_IN;
+    doc.proxyCheckInReason = !isOwner && isManager ? proxyReason.slice(0, 300) : '';
     doc.checkInMeta = {
       lat: Number.isFinite(latNum) ? latNum : null,
       lng: Number.isFinite(lngNum) ? lngNum : null,
@@ -246,6 +340,25 @@ export class RosterService {
       userAgent: String(meta.userAgent || '').slice(0, 250)
     };
     await doc.save();
+
+    if (!isOwner && isManager) {
+      AuditLogService.record({
+        actor: currentUser,
+        action: AUDIT_ACTIONS.ROSTER_PROXY_CHECKIN,
+        target: {
+          model: 'WorkSchedule',
+          entityId: doc._id,
+          code: `${doc.dateStr}-${doc.shiftType}`,
+          name: `Quản lý Check-in hộ ca ${doc.dateStr} (${doc.shiftType})`
+        },
+        context: {
+          reason: proxyReason.slice(0, 300)
+        },
+        changes: {
+          after: { attendanceStatus: doc.attendanceStatus, staffId: doc.staffId }
+        }
+      });
+    }
 
     return this.populateScheduleQuery(WorkSchedule.findById(doc._id)).lean();
   }
@@ -269,7 +382,7 @@ export class RosterService {
     return this.checkInShift(todaySchedule._id, currentUser, meta);
   }
 
-  static async checkOutShift(id, currentUser) {
+  static async checkOutShift(id, currentUser, payload = {}) {
     const doc = await WorkSchedule.findById(id);
     if (!doc) {
       throw new AppError('Không tìm thấy ca làm việc.', 404, 'SCHEDULE_NOT_FOUND');
@@ -285,13 +398,91 @@ export class RosterService {
       throw new AppError('Bạn không thể Check-out hộ lịch ca của người khác.', 403, 'ACCESS_DENIED');
     }
 
+    const proxyReason = typeof payload?.reason === 'string' ? payload.reason.trim() : '';
+    if (!isOwner && isManager && proxyReason.length < 3) {
+      throw new AppError(
+        'Quản lý vui lòng nhập lý do khi Check-out hộ nhân viên (tối thiểu 3 ký tự).',
+        400,
+        'PROXY_REASON_REQUIRED'
+      );
+    }
+
     if (![ATTENDANCE_STATUS.CHECKED_IN, ATTENDANCE_STATUS.LATE].includes(doc.attendanceStatus)) {
       throw new AppError('Cần Check-in trước khi Check-out kết ca.', 400, 'NOT_CHECKED_IN');
     }
 
     doc.actualCheckOutAt = new Date();
     doc.attendanceStatus = ATTENDANCE_STATUS.COMPLETED;
+    doc.proxyCheckOutReason = !isOwner && isManager ? proxyReason.slice(0, 300) : '';
     await doc.save();
+
+    if (!isOwner && isManager) {
+      AuditLogService.record({
+        actor: currentUser,
+        action: AUDIT_ACTIONS.ROSTER_PROXY_CHECKOUT,
+        target: {
+          model: 'WorkSchedule',
+          entityId: doc._id,
+          code: `${doc.dateStr}-${doc.shiftType}`,
+          name: `Quản lý Check-out hộ ca ${doc.dateStr} (${doc.shiftType})`
+        },
+        context: {
+          reason: proxyReason.slice(0, 300)
+        },
+        changes: {
+          after: { attendanceStatus: doc.attendanceStatus, staffId: doc.staffId }
+        }
+      });
+    }
+
+    return this.populateScheduleQuery(WorkSchedule.findById(doc._id)).lean();
+  }
+
+  static async markAbsent(id, payload = {}, currentUser) {
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      throw new AppError('Mã lịch ca không hợp lệ.', 400, 'INVALID_ID');
+    }
+
+    const doc = await WorkSchedule.findById(id);
+    if (!doc) {
+      throw new AppError('Không tìm thấy ca làm việc.', 404, 'SCHEDULE_NOT_FOUND');
+    }
+
+    if (
+      currentUser.role !== USER_ROLES.SUPER_ADMIN &&
+      doc.branchId.toString() !== currentUser.branchId?.toString()
+    ) {
+      throw new AppError('Bạn không có quyền đánh dấu vắng mặt cho chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
+    }
+
+    if (doc.attendanceStatus !== ATTENDANCE_STATUS.SCHEDULED) {
+      throw new AppError('Chỉ có thể đánh dấu vắng mặt cho ca đang ở trạng thái Chưa chấm công.', 400, 'INVALID_STATUS_FOR_ABSENT');
+    }
+
+    const { dateStr: todayStr } = this.getVnNowParts();
+    if (doc.dateStr > todayStr) {
+      throw new AppError('Không thể đánh dấu vắng mặt cho ca làm việc trong tương lai.', 400, 'FUTURE_SHIFT_ABSENT_FORBIDDEN');
+    }
+
+    doc.attendanceStatus = ATTENDANCE_STATUS.ABSENT;
+    await doc.save();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.ROSTER_MARK_ABSENT,
+      target: {
+        model: 'WorkSchedule',
+        entityId: doc._id,
+        code: `${doc.dateStr}-${doc.shiftType}`,
+        name: `Đánh dấu vắng mặt ca ${doc.dateStr} (${doc.shiftType})`
+      },
+      context: {
+        reason: payload?.reason || 'Quản lý đánh dấu vắng mặt (ABSENT)'
+      },
+      changes: {
+        after: { attendanceStatus: ATTENDANCE_STATUS.ABSENT, staffId: doc.staffId }
+      }
+    });
 
     return this.populateScheduleQuery(WorkSchedule.findById(doc._id)).lean();
   }
@@ -327,6 +518,8 @@ export class RosterService {
     let targetScheduleId = null;
     let desiredDateStr = '';
     let desiredShiftType = '';
+    let desiredCustomStartTime = '';
+    let desiredCustomEndTime = '';
 
     if (mode === SWAP_MODES.SWAP_WITH_SHIFT) {
       if (!payload.targetScheduleId) {
@@ -395,9 +588,14 @@ export class RosterService {
       if (payload.desiredDateStr < todayStr) {
         throw new AppError('Không thể chuyển ca sang ngày trong quá khứ.', 400, 'PAST_SHIFT_SWAP_FORBIDDEN');
       }
-      if (payload.desiredDateStr === doc.dateStr && payload.desiredShiftType === doc.shiftType) {
+      if (payload.desiredDateStr === doc.dateStr && payload.desiredShiftType === doc.shiftType && payload.desiredShiftType !== SHIFT_TYPES.CUSTOM) {
         throw new AppError('Khung giờ mới phải khác khung giờ hiện tại.', 400, 'SAME_SLOT_SWAP');
       }
+      const customSlot = this.validateCustomShiftTimes(
+        payload.desiredShiftType,
+        payload.desiredCustomStartTime,
+        payload.desiredCustomEndTime
+      );
       const conflictSlot = await WorkSchedule.findOne({
         branchId: doc.branchId,
         staffId: doc.staffId,
@@ -410,6 +608,8 @@ export class RosterService {
       }
       desiredDateStr = payload.desiredDateStr;
       desiredShiftType = payload.desiredShiftType;
+      desiredCustomStartTime = customSlot.customStartTime;
+      desiredCustomEndTime = customSlot.customEndTime;
       targetStaffId = null;
     }
 
@@ -421,6 +621,8 @@ export class RosterService {
       targetScheduleId,
       desiredDateStr,
       desiredShiftType,
+      desiredCustomStartTime,
+      desiredCustomEndTime,
       reviewedById: null,
       reviewNote: ''
     };
@@ -515,6 +717,12 @@ export class RosterService {
 
         doc.dateStr = doc.swapRequest.desiredDateStr;
         doc.shiftType = doc.swapRequest.desiredShiftType;
+        doc.customStartTime = doc.swapRequest.desiredShiftType === SHIFT_TYPES.CUSTOM
+          ? (doc.swapRequest.desiredCustomStartTime || '')
+          : '';
+        doc.customEndTime = doc.swapRequest.desiredShiftType === SHIFT_TYPES.CUSTOM
+          ? (doc.swapRequest.desiredCustomEndTime || '')
+          : '';
         await doc.save();
       } else if (doc.swapRequest.targetStaffId) {
         const conflict = await WorkSchedule.findOne({
