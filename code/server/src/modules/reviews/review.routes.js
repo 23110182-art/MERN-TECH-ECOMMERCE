@@ -8,6 +8,9 @@ import { USER_ROLES } from '../users/user.model.js';
 
 const router = Router();
 
+// Public: Lấy đánh giá thật theo sản phẩm
+router.get('/product/:productId', ReviewController.getProductReviews);
+
 router.use(protect);
 
 router.post('/', validateDto(createReviewSchema), ReviewController.createReview);

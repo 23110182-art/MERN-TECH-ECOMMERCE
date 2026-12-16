@@ -2,21 +2,13 @@ import apiClient from '../../../services/api';
 
 export const auditLogService = {
   getLogs: async (params = {}) => {
-    try {
-      const res = await apiClient.get('/audit-logs', { params });
-      return res?.data || { logs: [], pagination: {} };
-    } catch {
-      return { logs: [], pagination: {} };
-    }
+    const res = await apiClient.get('/audit-logs', { params });
+    return res?.data || { logs: [], pagination: {} };
   },
 
   getStats: async () => {
-    try {
-      const res = await apiClient.get('/audit-logs/stats');
-      return res?.data || {};
-    } catch {
-      return {};
-    }
+    const res = await apiClient.get('/audit-logs/stats');
+    return res?.data || {};
   },
 
   getLogById: async (id) => {

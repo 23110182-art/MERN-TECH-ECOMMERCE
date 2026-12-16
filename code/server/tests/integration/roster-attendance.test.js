@@ -337,4 +337,102 @@ describe('Branch Manager Wave 5: Lite Shift Roster & Attendance (UC-BM-09)', () 
     expect(conflictSwapRes.body.errorCode).toBe('TARGET_STAFF_CONFLICT');
     void a2SameMorning;
   });
+
+  it('Hỗ trợ Ca linh động (CUSTOM), chặn nhân viên ngừng hoạt động, đánh dấu ABSENT & Audit proxy check-in', async () => {
+    const vnDate = (offsetDays = 0) => {
+      const d = new Date(Date.now() + offsetDays * 86400000);
+      return d.toLocaleString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' });
+    };
+    const todayStr = vnDate(0);
+    const yesterdayStr = vnDate(-1);
+    const tomorrowStr = vnDate(1);
+
+    // 1. Ca CUSTOM sai khung giờ (end <= start) -> 400
+    const badCustom = await request(app)
+      .post('/api/v1/roster')
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({
+        staffId: staffA1._id.toString(),
+        dateStr: todayStr,
+        shiftType: SHIFT_TYPES.CUSTOM,
+        customStartTime: '18:00',
+        customEndTime: '17:00'
+      });
+    expect(badCustom.status).toBe(400);
+
+    // 2. Ca CUSTOM hợp lệ (17:00 - 21:00) -> 201
+    const okCustom = await request(app)
+      .post('/api/v1/roster')
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({
+        staffId: staffA1._id.toString(),
+        dateStr: tomorrowStr,
+        shiftType: SHIFT_TYPES.CUSTOM,
+        customStartTime: '17:00',
+        customEndTime: '21:00'
+      });
+    expect(okCustom.status).toBe(201);
+    expect(okCustom.body.data.schedule.shiftType).toBe(SHIFT_TYPES.CUSTOM);
+    expect(okCustom.body.data.schedule.customStartTime).toBe('17:00');
+    expect(okCustom.body.data.schedule.customEndTime).toBe('21:00');
+
+    // 3. Chặn xếp ca cho nhân viên isActive: false -> 400 STAFF_INACTIVE
+    await User.findByIdAndUpdate(staffA2._id, { isActive: false });
+    const inactiveRes = await request(app)
+      .post('/api/v1/roster')
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({
+        staffId: staffA2._id.toString(),
+        dateStr: todayStr,
+        shiftType: SHIFT_TYPES.MORNING
+      });
+    expect(inactiveRes.status).toBe(400);
+    expect(inactiveRes.body.errorCode).toBe('STAFF_INACTIVE');
+
+    // 4. Quản lý đánh dấu vắng mặt (ABSENT) cho ca hôm qua -> 200; STAFF không có quyền -> 403
+    const pastShift = await WorkSchedule.create({
+      branchId: branchA._id,
+      staffId: staffA1._id,
+      dateStr: yesterdayStr,
+      shiftType: SHIFT_TYPES.MORNING,
+      attendanceStatus: ATTENDANCE_STATUS.SCHEDULED
+    });
+    const staffAbsentForbidden = await request(app)
+      .patch(`/api/v1/roster/${pastShift._id}/absent`)
+      .set('Authorization', `Bearer ${staffA1Token}`)
+      .send({ reason: 'Tự đánh dấu' });
+    expect(staffAbsentForbidden.status).toBe(403);
+
+    const mgrAbsentRes = await request(app)
+      .patch(`/api/v1/roster/${pastShift._id}/absent`)
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({ reason: 'Nghỉ không phép' });
+    expect(mgrAbsentRes.status).toBe(200);
+    expect(mgrAbsentRes.body.data.schedule.attendanceStatus).toBe(ATTENDANCE_STATUS.ABSENT);
+
+    // 5. Quản lý Check-in hộ nhân viên bắt buộc có lý do -> thiếu lý do 400 PROXY_REASON_REQUIRED, có lý do -> 200
+    const todayShift = await WorkSchedule.create({
+      branchId: branchA._id,
+      staffId: staffA1._id,
+      dateStr: todayStr,
+      shiftType: SHIFT_TYPES.AFTERNOON,
+      attendanceStatus: ATTENDANCE_STATUS.SCHEDULED
+    });
+    const proxyNoReason = await request(app)
+      .post(`/api/v1/roster/${todayShift._id}/check-in`)
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({});
+    expect(proxyNoReason.status).toBe(400);
+    expect(proxyNoReason.body.errorCode).toBe('PROXY_REASON_REQUIRED');
+
+    const proxyRes = await request(app)
+      .post(`/api/v1/roster/${todayShift._id}/check-in`)
+      .set('Authorization', `Bearer ${managerAToken}`)
+      .send({ reason: 'Nhân viên quên chấm công lúc vào ca' });
+    expect(proxyRes.status).toBe(200);
+    expect([ATTENDANCE_STATUS.CHECKED_IN, ATTENDANCE_STATUS.LATE]).toContain(
+      proxyRes.body.data.schedule.attendanceStatus
+    );
+    expect(proxyRes.body.data.schedule.proxyCheckInReason).toBe('Nhân viên quên chấm công lúc vào ca');
+  });
 });

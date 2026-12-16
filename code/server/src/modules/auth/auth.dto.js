@@ -27,6 +27,15 @@ export const registerSchema = z
     message: 'Yêu cầu chứa trường không được phép (Tuyệt đối không được chỉ định role hoặc quyền hạn khi đăng ký)'
   });
 
+export const sendRegisterOtpSchema = registerSchema;
+
+export const verifyRegisterOtpSchema = registerSchema.extend({
+  otp: z
+    .string({ required_error: 'Mã OTP là bắt buộc' })
+    .trim()
+    .regex(/^\d{6}$/, 'Mã OTP phải gồm đúng 6 chữ số')
+});
+
 export const loginSchema = z
   .object({
     identifier: z

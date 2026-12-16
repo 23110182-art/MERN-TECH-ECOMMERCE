@@ -95,6 +95,14 @@ const interBranchSettlementSchema = new Schema(
       type: String,
       trim: true,
       default: ''
+    },
+    discrepancyReport: {
+      isFlagged: { type: Boolean, default: false },
+      note: { type: String, trim: true, default: '' },
+      reportedById: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      reportedAt: { type: Date, default: null },
+      resolvedAt: { type: Date, default: null },
+      resolutionNote: { type: String, trim: true, default: '' }
     }
   },
   {

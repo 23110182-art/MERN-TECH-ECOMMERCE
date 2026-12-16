@@ -69,16 +69,28 @@ export const WarrantyCheckPage = () => {
     try {
       const ticket = await warrantyService.trackTicketPublic(cleanCode, cleanPhone);
       if (ticket) {
+        let serialMeta = null;
+        if (ticket.serialNumber) {
+          try {
+            serialMeta = await warrantyService.verifySerial(ticket.serialNumber);
+          } catch {
+            // ignore optional serial lookup failure
+          }
+        }
         // Adapt single RMA ticket into warrantyData structure
         const formattedData = {
           serialNumber: ticket.serialNumber,
-          productName: ticket.productId?.name || 'Thiết bị bảo hành',
-          image: ticket.productId?.images?.[0] || 'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?auto=format&fit=crop&w=600&q=80',
-          branchPurchased: ticket.branchId?.name || 'TechOne Store',
-          customer: ticket.customerInfo || {},
-          saleDate: ticket.createdAt,
-          warrantyEndDate: ticket.estimatedReturnDate || ticket.createdAt,
-          daysRemaining: 30,
+          productName: serialMeta?.productName || ticket.productId?.name || 'Thiết bị bảo hành',
+          image:
+            serialMeta?.image ||
+            ticket.productId?.images?.[0] ||
+            'https://images.unsplash.com/photo-1517336714731-489689fd1ca8?auto=format&fit=crop&w=600&q=80',
+          branchPurchased: serialMeta?.branchPurchased || ticket.branchId?.name || 'TechOne Store',
+          customer: ticket.customerInfo || serialMeta?.customer || {},
+          saleDate: serialMeta?.soldAt || serialMeta?.saleDate || ticket.createdAt,
+          warrantyEndDate:
+            serialMeta?.warrantyExpiresAt || serialMeta?.warrantyEndDate || ticket.estimatedReturnDate || ticket.createdAt,
+          daysRemaining: serialMeta?.daysRemaining ?? 0,
           statusLabel: `PHIẾU RMA: ${ticket.status}`,
           history: [
             {
@@ -142,8 +154,10 @@ export const WarrantyCheckPage = () => {
         title: 'Xác nhận thành công',
         message: msg
       });
-      // Re-fetch to refresh data
-      if (warrantyData?.serialNumber) {
+      // Re-fetch to refresh data (preserve RMA search mode if currently viewing via RMA)
+      if (urlTicket && ticketCode && payload.phone) {
+        handleSearchRma(ticketCode, payload.phone);
+      } else if (warrantyData?.serialNumber) {
         handleSearchSerial(warrantyData.serialNumber);
       } else if (ticketCode && payload.phone) {
         handleSearchRma(ticketCode, payload.phone);

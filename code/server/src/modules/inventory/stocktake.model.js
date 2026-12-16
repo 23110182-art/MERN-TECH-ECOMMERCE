@@ -18,6 +18,19 @@ const expectedSerialSchema = new Schema(
   { _id: false }
 );
 
+const quantityItemSchema = new Schema(
+  {
+    productId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+    productSkuId: { type: Schema.Types.ObjectId, required: true },
+    sku: { type: String, default: '' },
+    productName: { type: String, default: '' },
+    expectedQuantity: { type: Number, required: true, min: 0 },
+    countedQuantity: { type: Number, default: 0, min: 0 },
+    variance: { type: Number, default: 0 }
+  },
+  { _id: false }
+);
+
 const stocktakeSchema = new Schema(
   {
     stocktakeCode: {
@@ -54,6 +67,10 @@ const stocktakeSchema = new Schema(
       type: [expectedSerialSchema],
       default: []
     },
+    quantityItems: {
+      type: [quantityItemSchema],
+      default: []
+    },
     scannedSerials: {
       type: [String],
       default: []
@@ -71,7 +88,11 @@ const stocktakeSchema = new Schema(
       scannedCount: { type: Number, default: 0 },
       matchedCount: { type: Number, default: 0 },
       missingCount: { type: Number, default: 0 },
-      surplusCount: { type: Number, default: 0 }
+      surplusCount: { type: Number, default: 0 },
+      quantitySkuCount: { type: Number, default: 0 },
+      quantityExpectedTotal: { type: Number, default: 0 },
+      quantityCountedTotal: { type: Number, default: 0 },
+      quantityDiscrepancyCount: { type: Number, default: 0 }
     },
     completedAt: {
       type: Date,

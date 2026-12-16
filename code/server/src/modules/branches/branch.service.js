@@ -1,7 +1,9 @@
+import mongoose from 'mongoose';
 import { Branch } from './branch.model.js';
 import { User, USER_ROLES } from '../users/user.model.js';
 import { BranchInventory } from '../inventory/inventory.model.js';
 import { Product } from '../products/product.model.js';
+import { Order, ORDER_STATUS } from '../orders/order.model.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { AppError } from '../../utils/appError.js';
@@ -197,6 +199,75 @@ export class BranchService {
     }
 
     return branch;
+  }
+
+  /**
+   * Thống kê doanh thu thực tế theo tháng (tháng hiện tại, tháng trước, TB 3 tháng)
+   * làm cơ sở cho SUPER_ADMIN đặt monthlyRevenueTarget
+   */
+  static async getBranchRevenueBenchmark(branchId) {
+    if (!mongoose.Types.ObjectId.isValid(branchId)) {
+      throw new AppError('Mã chi nhánh không hợp lệ.', 400, 'INVALID_BRANCH_ID');
+    }
+    const branchObjId = new mongoose.Types.ObjectId(branchId);
+    const now = new Date();
+    const curStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const prev1Start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prev3Start = new Date(now.getFullYear(), now.getMonth() - 3, 1);
+
+    const rows = await Order.aggregate([
+      {
+        $match: {
+          branchId: branchObjId,
+          orderStatus: { $in: [ORDER_STATUS.COMPLETED, ORDER_STATUS.PARTIALLY_RETURNED] },
+          createdAt: { $gte: prev3Start }
+        }
+      },
+      {
+        $project: {
+          netRevenue: {
+            $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }]
+          },
+          createdAt: 1
+        }
+      },
+      {
+        $group: {
+          _id: null,
+          currentMonthRevenue: {
+            $sum: { $cond: [{ $gte: ['$createdAt', curStart] }, '$netRevenue', 0] }
+          },
+          lastMonthRevenue: {
+            $sum: {
+              $cond: [
+                { $and: [{ $gte: ['$createdAt', prev1Start] }, { $lt: ['$createdAt', curStart] }] },
+                '$netRevenue',
+                0
+              ]
+            }
+          },
+          last3MonthsRevenue: {
+            $sum: { $cond: [{ $lt: ['$createdAt', curStart] }, '$netRevenue', 0] }
+          }
+        }
+      }
+    ]);
+
+    const agg = rows[0] || {
+      currentMonthRevenue: 0,
+      lastMonthRevenue: 0,
+      last3MonthsRevenue: 0
+    };
+    const avg3MonthsRevenue = Math.round(agg.last3MonthsRevenue / 3);
+    const baseRef = agg.lastMonthRevenue > 0 ? agg.lastMonthRevenue : avg3MonthsRevenue || agg.currentMonthRevenue;
+    const suggestedTarget10Pct = baseRef > 0 ? Math.round((baseRef * 1.1) / 1000000) * 1000000 : 0;
+
+    return {
+      currentMonthRevenue: Math.round(agg.currentMonthRevenue),
+      lastMonthRevenue: Math.round(agg.lastMonthRevenue),
+      avg3MonthsRevenue,
+      suggestedTarget10Pct
+    };
   }
 
   /**

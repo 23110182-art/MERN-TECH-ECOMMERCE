@@ -1,6 +1,7 @@
 import { AnalyticsService } from './analytics.service.js';
 import { StaffAnalyticsService } from './staffAnalytics.service.js';
 import { BranchStrategyAnalyticsService } from './branchStrategyAnalytics.service.js';
+import { BranchReportService } from './branchReport.service.js';
 import { catchAsync } from '../../utils/catchAsync.js';
 import { sendSuccess } from '../../utils/response.js';
 
@@ -30,13 +31,35 @@ export class AnalyticsController {
 
   static getBranchStaffKpi = catchAsync(async (req, res) => {
     const targetBranchId = req.scopedBranchId || req.query.branchId || null;
-    const { range } = req.query;
-    const report = await StaffAnalyticsService.getBranchStaffKpi(targetBranchId, range);
+    const { range, startDate, endDate, month, quarter, year } = req.query;
+    const report = await StaffAnalyticsService.getBranchStaffKpi(targetBranchId, range, {
+      startDate,
+      endDate,
+      month,
+      quarter,
+      year
+    });
 
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Lấy bảng xếp hạng KPI nhân sự chi nhánh thành công',
       data: report
+    });
+  });
+
+  static getBranchStaffDetail = catchAsync(async (req, res) => {
+    const { range, startDate, endDate, month, quarter, year } = req.query;
+    const detail = await StaffAnalyticsService.getBranchStaffDetail(
+      req.params.staffId,
+      range,
+      { startDate, endDate, month, quarter, year },
+      req.user
+    );
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Lấy hồ sơ chi tiết hiệu suất nhân sự thành công',
+      data: detail
     });
   });
 
@@ -49,6 +72,17 @@ export class AnalyticsController {
       statusCode: 200,
       message: 'Lấy báo cáo chiến lược chi nhánh thành công',
       data: strategy
+    });
+  });
+
+  static getBranchReport = catchAsync(async (req, res) => {
+    const targetBranchId = req.scopedBranchId || req.query.branchId || null;
+    const report = await BranchReportService.getBranchReport(targetBranchId, req.query);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Lấy dữ liệu báo cáo chi nhánh thành công',
+      data: report
     });
   });
 }

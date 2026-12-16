@@ -12,9 +12,10 @@ const CATEGORY_TITLES = {
   all: 'Tất cả sản phẩm công nghệ',
   laptop: 'Laptop chính hãng',
   smartphone: 'Điện thoại & Tablet chính hãng',
+  'dien-thoai-tablet': 'Điện thoại & Tablet chính hãng',
   'dien-thoai': 'Điện thoại & Tablet chính hãng',
   'man-hinh': 'Màn hình máy tính OLED / 2K / 4K',
-  'linh-kien': 'Linh kiện PC & Vi xử lý',
+  'am-thanh': 'Âm thanh & Tai nghe chính hãng',
   'phu-kien': 'Phụ kiện & Gaming Gear',
 };
 

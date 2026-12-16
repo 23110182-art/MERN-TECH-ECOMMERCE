@@ -588,5 +588,192 @@ describe('Inventory Module Integration Tests', () => {
       expect(receivedSerial.status).toBe(SERIAL_STATUS.IN_STOCK);
       expect(receivedSerial.branchId.toString()).toBe(branchB._id.toString());
     });
+
+    test('Multi-SKU Transfer + carrierInfo + Cancel Transfer hoàn kho & Serial, chặn chi nhánh khác hủy (403)', async () => {
+      const mouseProd = await Product.create({
+        name: 'Chuột Logitech Transfer Test',
+        slug: 'chuot-logitech-transfer-test',
+        brand: 'Logitech',
+        categoryId: productIphone.categoryId,
+        isSerialManaged: false,
+        skus: [{ sku: 'G502-TRF-01', variantName: 'Đen', price: 1200000, salePrice: 990000, isActive: true }]
+      });
+      const mouseSku = mouseProd.skus[0];
+      await BranchInventory.create({
+        branchId: branchA._id,
+        productId: mouseProd._id,
+        productSkuId: mouseSku._id,
+        quantity: 5
+      });
+
+      const createRes = await request(app)
+        .post('/api/v1/inventory/transfers')
+        .set('Authorization', `Bearer ${branchManagerAToken}`)
+        .send({
+          sourceBranchId: branchA._id.toString(),
+          destinationBranchId: branchB._id.toString(),
+          items: [
+            {
+              productId: productIphone._id.toString(),
+              productSkuId: sku1._id.toString(),
+              quantity: 1,
+              serialNumbers: ['SN-TRF-A-001']
+            },
+            {
+              productId: mouseProd._id.toString(),
+              productSkuId: mouseSku._id.toString(),
+              quantity: 2,
+              serialNumbers: []
+            }
+          ],
+          carrierInfo: {
+            carrierName: 'Giao Hàng Nội Bộ',
+            driverName: 'Anh Tư',
+            driverPhone: '0909111222'
+          },
+          notes: 'Chuyển chung 2 loại hàng'
+        });
+
+      expect(createRes.status).toBe(201);
+      const trf = createRes.body.data.transfer;
+      expect(trf.items.length).toBe(2);
+      expect(trf.quantity).toBe(3);
+      expect(trf.carrierInfo.driverName).toBe('Anh Tư');
+
+      // Manager B (chi nhánh nhận) không được hủy phiếu xuất của Manager A -> 403
+      const forbidCancel = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trf._id}/cancel`)
+        .set('Authorization', `Bearer ${branchManagerBToken}`)
+        .send({ reason: 'Chi nhánh nhận tự hủy' });
+      expect(forbidCancel.status).toBe(403);
+
+      // Manager A hủy phiếu IN_TRANSIT -> hoàn tồn kho + Serial về IN_STOCK
+      const cancelRes = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trf._id}/cancel`)
+        .set('Authorization', `Bearer ${branchManagerAToken}`)
+        .send({ reason: 'Tạo nhầm chi nhánh nhận' });
+      expect(cancelRes.status).toBe(200);
+      expect(cancelRes.body.data.transfer.status).toBe('CANCELLED');
+
+      const invIphoneAfter = await BranchInventory.findOne({ branchId: branchA._id, productSkuId: sku1._id }).lean();
+      const invMouseAfter = await BranchInventory.findOne({ branchId: branchA._id, productSkuId: mouseSku._id }).lean();
+      expect(invIphoneAfter.quantity).toBe(2);
+      expect(invMouseAfter.quantity).toBe(5);
+
+      const snRestored = await Serial.findOne({ serialNumber: 'SN-TRF-A-001' }).lean();
+      expect(snRestored.status).toBe(SERIAL_STATUS.IN_STOCK);
+    });
+
+    test('Nhận hàng có lập biên bản thiếu (discrepancyReport): 1/2 máy -> máy thiếu chuyển DEFECTIVE, không kẹt TRANSIT', async () => {
+      const createRes = await request(app)
+        .post('/api/v1/inventory/transfers')
+        .set('Authorization', `Bearer ${branchManagerAToken}`)
+        .send({
+          sourceBranchId: branchA._id.toString(),
+          destinationBranchId: branchB._id.toString(),
+          items: [
+            {
+              productId: productIphone._id.toString(),
+              productSkuId: sku1._id.toString(),
+              quantity: 2,
+              serialNumbers: ['SN-TRF-A-001', 'SN-TRF-A-002']
+            }
+          ]
+        });
+      expect(createRes.status).toBe(201);
+      const trfId = createRes.body.data.transfer._id;
+
+      const receiveRes = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trfId}/receive`)
+        .set('Authorization', `Bearer ${branchManagerBToken}`)
+        .send({
+          scannedSerials: ['SN-TRF-A-001'],
+          discrepancyReport: 'Thiếu 1 máy SN-TRF-A-002 khi mở niêm phong'
+        });
+
+      expect(receiveRes.status).toBe(200);
+      expect(receiveRes.body.data.transfer.status).toBe('COMPLETED');
+      expect(receiveRes.body.data.transfer.hasDiscrepancy).toBe(true);
+
+      const sn1 = await Serial.findOne({ serialNumber: 'SN-TRF-A-001' }).lean();
+      const sn2 = await Serial.findOne({ serialNumber: 'SN-TRF-A-002' }).lean();
+      expect(sn1.status).toBe(SERIAL_STATUS.IN_STOCK);
+      expect(sn1.branchId.toString()).toBe(branchB._id.toString());
+      expect(sn2.status).toBe(SERIAL_STATUS.DEFECTIVE);
+    });
+
+    test('Non-Serial partial receive (receivedItems) + Resolve Discrepancy khép kín quy trình', async () => {
+      const accProd = await Product.create({
+        name: 'Cáp sạc Anker Transfer Test',
+        slug: 'cap-sac-anker-transfer-test',
+        brand: 'Anker',
+        categoryId: productIphone.categoryId,
+        isSerialManaged: false,
+        skus: [{ sku: 'ANK-TRF-01', variantName: '1m', price: 250000, salePrice: 199000, isActive: true }]
+      });
+      const accSkuId = accProd.skus[0]._id;
+
+      await BranchInventory.create({
+        branchId: branchA._id,
+        productId: accProd._id,
+        productSkuId: accSkuId,
+        quantity: 5
+      });
+
+      const createRes = await request(app)
+        .post('/api/v1/inventory/transfers')
+        .set('Authorization', `Bearer ${branchManagerAToken}`)
+        .send({
+          sourceBranchId: branchA._id.toString(),
+          destinationBranchId: branchB._id.toString(),
+          items: [
+            {
+              productId: accProd._id.toString(),
+              productSkuId: accSkuId.toString(),
+              quantity: 3,
+              serialNumbers: []
+            }
+          ]
+        });
+      expect(createRes.status).toBe(201);
+      const trfId = createRes.body.data.transfer._id;
+
+      const receiveRes = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trfId}/receive`)
+        .set('Authorization', `Bearer ${branchManagerBToken}`)
+        .send({
+          receivedItems: [{ productSkuId: accSkuId.toString(), receivedQuantity: 2 }],
+          discrepancyReport: 'Thiếu 1 cáp sạc trong thùng hàng'
+        });
+
+      expect(receiveRes.status).toBe(200);
+      expect(receiveRes.body.data.transfer.hasDiscrepancy).toBe(true);
+      expect(receiveRes.body.data.transfer.items[0].receivedQuantity).toBe(2);
+      expect(receiveRes.body.data.transfer.items[0].discrepancyCount).toBe(1);
+
+      const invB = await BranchInventory.findOne({ branchId: branchB._id, productSkuId: accSkuId }).lean();
+      expect(invB.quantity).toBe(2);
+
+      // Resolve discrepancy
+      const resolveRes = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trfId}/resolve-discrepancy`)
+        .set('Authorization', `Bearer ${branchManagerBToken}`)
+        .send({
+          resolutionNote: 'Đã đối soát với đơn vị vận chuyển và lập phiếu bù'
+        });
+
+      expect(resolveRes.status).toBe(200);
+      expect(resolveRes.body.data.transfer.discrepancyResolved).toBe(true);
+      expect(resolveRes.body.data.transfer.discrepancyResolutionNote).toBe(
+        'Đã đối soát với đơn vị vận chuyển và lập phiếu bù'
+      );
+
+      // Duplicate resolve rejected
+      const dupRes = await request(app)
+        .patch(`/api/v1/inventory/transfers/${trfId}/resolve-discrepancy`)
+        .set('Authorization', `Bearer ${branchManagerAToken}`)
+        .send({ resolutionNote: 'Thử lại' });
+      expect(dupRes.status).toBe(400);
+    });
   });
 });

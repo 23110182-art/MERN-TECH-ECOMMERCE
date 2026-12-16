@@ -11,6 +11,9 @@ router.use(protect);
 router.use(authorize(USER_ROLES.BRANCH_MANAGER, USER_ROLES.SUPER_ADMIN));
 
 router.get('/', SettlementController.getSettlements);
+router.post('/batch-settle', authorize(USER_ROLES.SUPER_ADMIN), SettlementController.batchSettle);
 router.post('/:id/settle', authorize(USER_ROLES.SUPER_ADMIN), SettlementController.settlePayment);
+router.post('/:id/report-discrepancy', SettlementController.reportDiscrepancy);
+router.patch('/:id/resolve-discrepancy', authorize(USER_ROLES.SUPER_ADMIN), SettlementController.resolveDiscrepancy);
 
 export default router;

@@ -13,15 +13,19 @@ import {
   Barcode,
   Trash2,
   Printer,
-  Eye,
   Ban,
   Upload,
   AlertCircle,
-  Search
+  Search,
+  Sparkles,
+  Wand2
 } from 'lucide-react';
 import { procurementService } from '../../features/procurement/services/procurementService.js';
 import { productService } from '../../features/products/services/productService.js';
 import { branchService } from '../../features/branches/services/branchService.js';
+import { categoryService } from '../../features/categories/services/categoryService.js';
+import { hqService } from '../../features/hq/services/hqService.js';
+import { inventoryService } from '../../features/inventory/services/inventoryService.js';
 import { PoPrintReceiptModal } from '../../features/procurement/components/PoPrintReceiptModal.jsx';
 
 const formatVnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')} ₫`;
@@ -29,6 +33,7 @@ const formatVnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')} ₫`;
 const PO_STATUS_BADGES = {
   DRAFT: 'bg-slate-700 text-slate-200',
   ORDERED: 'bg-blue-500/20 text-blue-300 border border-blue-500/40',
+  PARTIALLY_RECEIVED: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
   RECEIVED: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40',
   CANCELLED: 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
 };
@@ -73,6 +78,39 @@ const fetchAllActiveProducts = async () => {
   return allProducts;
 };
 
+const fetchAllPurchaseOrders = async () => {
+  const firstRes = await procurementService.getPurchaseOrders({ page: 1, limit: 100 });
+  const all = [...(firstRes?.purchaseOrders || [])];
+  const totalPages = Math.min(10, Number(firstRes?.pagination?.totalPages || 1));
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) =>
+        procurementService.getPurchaseOrders({ page: i + 2, limit: 100 })
+      )
+    );
+    rest.forEach((r) => {
+      if (Array.isArray(r?.purchaseOrders)) all.push(...r.purchaseOrders);
+    });
+  }
+  return all;
+};
+
+const getPoDueBadge = (po) => {
+  if (!['RECEIVED', 'PARTIALLY_RECEIVED'].includes(po.status) || po.paymentStatus === 'PAID') return null;
+  const baseDate = po.receivedAt || po.createdAt;
+  if (!baseDate) return null;
+  const termDays = Number(po.vendorId?.paymentTermDays ?? 30);
+  const dueMs = new Date(baseDate).getTime() + termDays * 24 * 60 * 60 * 1000;
+  const diffDays = Math.ceil((dueMs - Date.now()) / (24 * 60 * 60 * 1000));
+  if (diffDays < 0) {
+    return { text: `Quá hạn ${Math.abs(diffDays)} ngày`, cls: 'text-rose-300 bg-rose-500/15 border-rose-500/30' };
+  }
+  if (diffDays <= 5) {
+    return { text: `Đến hạn trong ${diffDays} ngày`, cls: 'text-amber-300 bg-amber-500/15 border-amber-500/30' };
+  }
+  return { text: `Còn ${diffDays} ngày`, cls: 'text-slate-300 bg-slate-800 border-slate-700' };
+};
+
 const parseSerialsFromText = (text) =>
   String(text || '')
     .split(/[\r\n,;]+/)
@@ -88,14 +126,22 @@ export const HqProcurementPage = () => {
   const [totalDebt, setTotalDebt] = useState(0);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
   const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState(null);
   const [modalError, setModalError] = useState('');
+  const [confirmCancelPo, setConfirmCancelPo] = useState(null);
+  const [loadingLowStock, setLoadingLowStock] = useState(false);
 
-  // PO Filters
+  // Vendor & PO Filters
+  const [vendorSearch, setVendorSearch] = useState('');
+  const [vendorDebtOnly, setVendorDebtOnly] = useState(false);
+  const [poSearch, setPoSearch] = useState('');
   const [poStatusFilter, setPoStatusFilter] = useState('ALL');
   const [poVendorFilter, setPoVendorFilter] = useState('ALL');
+  const [poPaymentFilter, setPoPaymentFilter] = useState('ALL');
+  const [poCategoryFilter, setPoCategoryFilter] = useState('ALL');
 
   // Vendor Modal
   const [showVendorModal, setShowVendorModal] = useState(false);
@@ -154,23 +200,27 @@ export const HqProcurementPage = () => {
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [vendorRes, poRes, prodRes, branchRes] = await Promise.allSettled([
-        procurementService.getVendors(),
-        procurementService.getPurchaseOrders({ limit: 100 }),
+      const [vendorRes, poRes, prodRes, branchRes, catRes] = await Promise.allSettled([
+        procurementService.getVendors({ includeInactive: true }),
+        fetchAllPurchaseOrders(),
         fetchAllActiveProducts(),
-        branchService.getBranches()
+        branchService.getBranches(),
+        categoryService.getCategories()
       ]);
 
       const errors = [];
+      let loadedVendors = [];
+      let loadedWarehouses = [];
       if (vendorRes.status === 'fulfilled') {
-        setVendors(vendorRes.value?.vendors || []);
+        loadedVendors = vendorRes.value?.vendors || [];
+        setVendors(loadedVendors);
         setTotalDebt(vendorRes.value?.totalOutstandingDebt || 0);
       } else {
         errors.push(extractApiError(vendorRes.reason, 'Lỗi tải NCC'));
       }
 
       if (poRes.status === 'fulfilled') {
-        setPurchaseOrders(poRes.value?.purchaseOrders || []);
+        setPurchaseOrders(poRes.value || []);
       } else {
         errors.push(extractApiError(poRes.reason, 'Lỗi tải PO'));
       }
@@ -184,8 +234,20 @@ export const HqProcurementPage = () => {
       if (branchRes.status === 'fulfilled') {
         const branchList = branchRes.value || [];
         const hqWh = branchList.filter((b) => b.isHeadquarter || b.isWarehouse || b.branchCode === 'BR-HQ');
-        setWarehouses(hqWh.length > 0 ? hqWh : branchList);
+        loadedWarehouses = hqWh.length > 0 ? hqWh : branchList;
+        setWarehouses(loadedWarehouses);
       }
+
+      if (catRes.status === 'fulfilled') {
+        setCategories(catRes.value || []);
+      }
+
+      const activeVendor = loadedVendors.find((v) => v.isActive !== false) || loadedVendors[0];
+      setPoForm((prev) => ({
+        ...prev,
+        vendorId: prev.vendorId || activeVendor?._id || '',
+        warehouseBranchId: prev.warehouseBranchId || loadedWarehouses[0]?._id || ''
+      }));
 
       if (errors.length > 0) {
         showToast('error', errors.join(' | '));
@@ -198,23 +260,27 @@ export const HqProcurementPage = () => {
   useEffect(() => {
     let ignore = false;
     Promise.allSettled([
-      procurementService.getVendors(),
-      procurementService.getPurchaseOrders({ limit: 100 }),
+      procurementService.getVendors({ includeInactive: true }),
+      fetchAllPurchaseOrders(),
       fetchAllActiveProducts(),
-      branchService.getBranches()
+      branchService.getBranches(),
+      categoryService.getCategories()
     ])
-      .then(([vendorRes, poRes, prodRes, branchRes]) => {
+      .then(([vendorRes, poRes, prodRes, branchRes, catRes]) => {
         if (ignore) return;
         const errors = [];
+        let loadedVendors = [];
+        let loadedWarehouses = [];
         if (vendorRes.status === 'fulfilled') {
-          setVendors(vendorRes.value?.vendors || []);
+          loadedVendors = vendorRes.value?.vendors || [];
+          setVendors(loadedVendors);
           setTotalDebt(vendorRes.value?.totalOutstandingDebt || 0);
         } else {
           errors.push(extractApiError(vendorRes.reason, 'Lỗi tải NCC'));
         }
 
         if (poRes.status === 'fulfilled') {
-          setPurchaseOrders(poRes.value?.purchaseOrders || []);
+          setPurchaseOrders(poRes.value || []);
         } else {
           errors.push(extractApiError(poRes.reason, 'Lỗi tải PO'));
         }
@@ -228,8 +294,20 @@ export const HqProcurementPage = () => {
         if (branchRes.status === 'fulfilled') {
           const branchList = branchRes.value || [];
           const hqWh = branchList.filter((b) => b.isHeadquarter || b.isWarehouse || b.branchCode === 'BR-HQ');
-          setWarehouses(hqWh.length > 0 ? hqWh : branchList);
+          loadedWarehouses = hqWh.length > 0 ? hqWh : branchList;
+          setWarehouses(loadedWarehouses);
         }
+
+        if (catRes.status === 'fulfilled') {
+          setCategories(catRes.value || []);
+        }
+
+        const activeVendor = loadedVendors.find((v) => v.isActive !== false) || loadedVendors[0];
+        setPoForm((prev) => ({
+          ...prev,
+          vendorId: prev.vendorId || activeVendor?._id || '',
+          warehouseBranchId: prev.warehouseBranchId || loadedWarehouses[0]?._id || ''
+        }));
 
         if (errors.length > 0) {
           showToast('error', errors.join(' | '));
@@ -245,22 +323,68 @@ export const HqProcurementPage = () => {
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
+    let allowedCatIds = null;
+    if (poCategoryFilter !== 'ALL') {
+      allowedCatIds = new Set([String(poCategoryFilter)]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        categories.forEach((c) => {
+          if (c.parentId && allowedCatIds.has(String(c.parentId)) && !allowedCatIds.has(String(c._id))) {
+            allowedCatIds.add(String(c._id));
+            changed = true;
+          }
+        });
+      }
+    }
+
+    return products.filter((p) => {
+      if (allowedCatIds) {
+        const pCatId = String(p.categoryId?._id || p.categoryId || '');
+        if (!allowedCatIds.has(pCatId)) return false;
+      }
+      if (!q) return true;
+      return (
         p.name?.toLowerCase().includes(q) ||
         p.brand?.toLowerCase().includes(q) ||
         (p.skus || []).some((s) => (s.sku || s.code || '').toLowerCase().includes(q))
-    );
-  }, [products, productSearch]);
+      );
+    });
+  }, [products, productSearch, poCategoryFilter, categories]);
+
+  const filteredVendors = useMemo(() => {
+    const q = vendorSearch.trim().toLowerCase();
+    return vendors.filter((v) => {
+      if (vendorDebtOnly && Number(v.outstandingDebt || 0) <= 0) return false;
+      if (!q) return true;
+      return (
+        v.vendorCode?.toLowerCase().includes(q) ||
+        v.name?.toLowerCase().includes(q) ||
+        v.phone?.toLowerCase().includes(q) ||
+        v.contactName?.toLowerCase().includes(q)
+      );
+    });
+  }, [vendors, vendorSearch, vendorDebtOnly]);
 
   const filteredPurchaseOrders = useMemo(() => {
+    const q = poSearch.trim().toLowerCase();
     return purchaseOrders.filter((po) => {
       if (poStatusFilter !== 'ALL' && po.status !== poStatusFilter) return false;
       if (poVendorFilter !== 'ALL' && String(po.vendorId?._id || po.vendorId) !== poVendorFilter) return false;
+      if (poPaymentFilter === 'UNPAID_OR_PARTIAL' && po.paymentStatus === 'PAID') return false;
+      if (poPaymentFilter === 'DUE_OR_OVERDUE' && !getPoDueBadge(po)) return false;
+      if (q) {
+        const matchHeader =
+          po.poCode?.toLowerCase().includes(q) ||
+          po.vendorId?.name?.toLowerCase().includes(q);
+        const matchItems = (po.items || []).some(
+          (it) => it.sku?.toLowerCase().includes(q) || it.productName?.toLowerCase().includes(q)
+        );
+        if (!matchHeader && !matchItems) return false;
+      }
       return true;
     });
-  }, [purchaseOrders, poStatusFilter, poVendorFilter]);
+  }, [purchaseOrders, poStatusFilter, poVendorFilter, poPaymentFilter, poSearch]);
 
   const poEstimatedTotal = useMemo(
     () =>
@@ -340,13 +464,79 @@ export const HqProcurementPage = () => {
   const openCreatePoModal = () => {
     setModalError('');
     setProductSearch('');
+    setPoCategoryFilter('ALL');
+    const activeVendor = vendors.find((v) => v.isActive !== false) || vendors[0];
     setPoForm({
-      vendorId: vendors[0]?._id || '',
+      vendorId: activeVendor?._id || '',
       warehouseBranchId: warehouses[0]?._id || '',
       notes: '',
       items: [{ productId: '', productSkuId: '', orderedQty: 5, unitCost: 0 }]
     });
     setShowPoModal(true);
+  };
+
+  const handleLoadLowStockSuggestions = async () => {
+    setLoadingLowStock(true);
+    setModalError('');
+    try {
+      const targetWhId = poForm.warehouseBranchId || warehouses[0]?._id || '';
+      const [data, whStockList] = await Promise.all([
+        hqService.getReplenishmentSuggestions().catch(() => ({ suggestions: [] })),
+        targetWhId ? inventoryService.getBranchInventory(targetWhId).catch(() => []) : Promise.resolve([])
+      ]);
+      const suggestions = data?.suggestions || data || [];
+      const seenSku = new Set();
+      const suggestedItems = [];
+
+      for (const s of suggestions) {
+        const skuId = String(s.productSkuId || '');
+        const prodId = String(s.productId || '');
+        if (!skuId || !prodId || seenSku.has(skuId)) continue;
+        seenSku.add(skuId);
+        const matchedProd = products.find((p) => String(p._id) === prodId);
+        const matchedSku = matchedProd?.skus?.find((sk) => String(sk._id) === skuId);
+        suggestedItems.push({
+          productId: prodId,
+          productSkuId: skuId,
+          orderedQty: Math.max(5, Number(s.neededQty || s.recommendedQty || 5)),
+          unitCost: Number(matchedSku?.costPrice || s.costPrice || 0)
+        });
+      }
+
+      for (const inv of whStockList || []) {
+        const qty = Number(inv.quantity ?? inv.availableStock ?? 0);
+        const minStk = Number(inv.minStock || 0);
+        const isLow = minStk > 0 ? qty < minStk : qty <= 3;
+        if (!isLow) continue;
+        const skuId = String(inv.productSkuId?._id || inv.productSkuId || '');
+        const prodId = String(inv.productId?._id || inv.productId || '');
+        if (!skuId || !prodId || seenSku.has(skuId)) continue;
+        const matchedProd = products.find((p) => String(p._id) === prodId);
+        if (!matchedProd) continue;
+        const matchedSku = matchedProd?.skus?.find((sk) => String(sk._id) === skuId);
+        seenSku.add(skuId);
+        suggestedItems.push({
+          productId: prodId,
+          productSkuId: skuId,
+          orderedQty: Math.max(5, (minStk > 0 ? minStk * 2 : 5) - qty),
+          unitCost: Number(matchedSku?.costPrice || inv.costPrice || 0)
+        });
+      }
+
+      if (suggestedItems.length === 0) {
+        setModalError('Hiện tại chưa có mặt hàng nào sắp hết (dưới định mức Min/Max hoặc tồn <= 3).');
+      } else {
+        setPoForm((prev) => ({
+          ...prev,
+          notes: prev.notes || 'Nhập bổ sung các SKU sắp hết / dưới định mức Min/Max',
+          items: suggestedItems
+        }));
+      }
+    } catch (err) {
+      setModalError(extractApiError(err, 'Không thể tải danh sách hàng sắp hết.'));
+    } finally {
+      setLoadingLowStock(false);
+    }
   };
 
   const handleCreatePo = async (e) => {
@@ -374,11 +564,12 @@ export const HqProcurementPage = () => {
     }
   };
 
-  const handleCancelPo = async (po) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn hủy phiếu nhập ${po.poCode} không?`)) return;
+  const handleCancelPo = async () => {
+    if (!confirmCancelPo) return;
     try {
-      await procurementService.updatePurchaseOrderStatus(po._id, 'CANCELLED');
-      showToast('success', `Đã hủy phiếu nhập ${po.poCode}.`);
+      await procurementService.updatePurchaseOrderStatus(confirmCancelPo._id, 'CANCELLED');
+      showToast('success', `Đã hủy phiếu nhập ${confirmCancelPo.poCode}.`);
+      setConfirmCancelPo(null);
       await fetchAll();
     } catch (err) {
       showToast('error', extractApiError(err, 'Không thể hủy phiếu nhập.'));
@@ -390,8 +581,9 @@ export const HqProcurementPage = () => {
     setReceivingPo(po);
     const initInputs = {};
     (po.items || []).forEach((it) => {
+      const remainingQty = Math.max(0, Number(it.orderedQty || 0) - Number(it.receivedQty || 0));
       initInputs[String(it.productSkuId)] = {
-        receivedQty: it.orderedQty,
+        receivedQty: remainingQty,
         serialsText: ''
       };
     });
@@ -445,12 +637,13 @@ export const HqProcurementPage = () => {
     if (!receivingPo) return;
     setModalError('');
     try {
-      const itemsPayload = (receivingPo.items || []).map((it) => {
+      const itemsPayload = (receivingPo.items || []).filter((it) => Number(it.receivedQty || 0) < Number(it.orderedQty || 0)).map((it) => {
         const inp = serialInputs[String(it.productSkuId)] || {};
         const serials = parseSerialsFromText(inp.serialsText);
+        const remainingQty = Math.max(0, Number(it.orderedQty || 0) - Number(it.receivedQty || 0));
         return {
           productSkuId: String(it.productSkuId),
-          receivedQty: Math.max(1, Number(inp.receivedQty || it.orderedQty)),
+          receivedQty: Math.max(1, Number(inp.receivedQty ?? remainingQty)),
           serials
         };
       });
@@ -458,10 +651,11 @@ export const HqProcurementPage = () => {
       const res = await procurementService.receivePurchaseOrder(receivingPo._id, {
         items: itemsPayload
       });
-      const updatesCount = res?.weightedCostUpdates?.length || 0;
       showToast(
         'success',
-        `Đã nhập kho ${receivingPo.poCode} và cập nhật giá vốn bình quân cho ${updatesCount} SKU.`
+        res?.purchaseOrder?.status === 'RECEIVED'
+          ? `Đã nhận đủ PO ${receivingPo.poCode} và cập nhật tồn kho.`
+          : `Đã ghi nhận nhận hàng một phần cho PO ${receivingPo.poCode}; số còn lại vẫn được theo dõi.`
       );
       setReceivingPo(null);
       await fetchAll();
@@ -494,7 +688,8 @@ export const HqProcurementPage = () => {
     }
   };
 
-  const pendingPoCount = purchaseOrders.filter((p) => ['DRAFT', 'ORDERED'].includes(p.status)).length;
+  const pendingPoCount = purchaseOrders.filter((p) => ['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(p.status)).length;
+  const dueOrOverduePoCount = purchaseOrders.filter((p) => Boolean(getPoDueBadge(p))).length;
   const totalPurchasedValue = vendors.reduce((s, v) => s + Number(v.totalPurchased || 0), 0);
 
   return (
@@ -521,11 +716,11 @@ export const HqProcurementPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-wider mb-1">
             <Truck className="w-4 h-4" />
-            <span>Master Supply Chain • Đầu Vào Kho Tổng</span>
+            <span>Nhập Hàng &amp; Công Nợ Kho Tổng</span>
           </div>
-          <h1 className="text-2xl font-extrabold text-white">Nhà Cung Cấp &amp; Nhập Hàng Kho Tổng (PO)</h1>
+          <h1 className="text-2xl font-extrabold text-white">Kho Tổng &amp; Nhà Cung Cấp</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Quản lý hợp đồng NCC, tạo phiếu nhập mua, quét Serial vào Kho HQ, tự động tính Giá vốn bình quân &amp; đối trừ Công nợ FIFO.
+            Quản lý nhà cung cấp, lập phiếu nhập hàng vào kho tổng, quét mã Serial nhập kho và theo dõi công nợ thanh toán.
           </p>
         </div>
 
@@ -544,7 +739,7 @@ export const HqProcurementPage = () => {
             className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Thêm NCC</span>
+            <span>Thêm nhà cung cấp</span>
           </button>
           <button
             type="button"
@@ -559,12 +754,14 @@ export const HqProcurementPage = () => {
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase">Nhà cung cấp đang hợp tác</div>
-          <div className="text-2xl font-black text-white mt-1">{vendors.length}</div>
+        <div className={`bg-slate-900 border rounded-2xl p-4 ${dueOrOverduePoCount > 0 ? 'border-amber-500/40' : 'border-slate-800'}`}>
+          <div className="text-[11px] font-semibold text-amber-300 uppercase">PO quá hạn / sắp đến hạn thanh toán</div>
+          <div className={`text-2xl font-black mt-1 ${dueOrOverduePoCount > 0 ? 'text-amber-400' : 'text-white'}`}>
+            {dueOrOverduePoCount}
+          </div>
         </div>
         <div className="bg-slate-900 border border-rose-500/30 rounded-2xl p-4">
-          <div className="text-[11px] font-semibold text-rose-300 uppercase">Tổng công nợ phải trả NCC</div>
+          <div className="text-[11px] font-semibold text-rose-300 uppercase">Tổng công nợ phải trả nhà cung cấp</div>
           <div className="text-2xl font-black text-rose-400 mt-1">{formatVnd(totalDebt)}</div>
         </div>
         <div className="bg-slate-900 border border-blue-500/30 rounded-2xl p-4">
@@ -602,12 +799,46 @@ export const HqProcurementPage = () => {
           </button>
         </div>
 
+        {activeTab === 'VENDORS' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2 pointer-events-none" />
+              <input
+                type="text"
+                value={vendorSearch}
+                onChange={(e) => setVendorSearch(e.target.value)}
+                placeholder="Tìm mã nhà cung cấp, tên, số điện thoại..."
+                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 placeholder-slate-500 w-52 focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={vendorDebtOnly}
+                onChange={(e) => setVendorDebtOnly(e.target.checked)}
+                className="rounded accent-rose-500 cursor-pointer"
+              />
+              <span>Chỉ hiện nhà cung cấp còn nợ</span>
+            </label>
+          </div>
+        )}
+
         {activeTab === 'PO' && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2 pointer-events-none" />
+              <input
+                type="text"
+                value={poSearch}
+                onChange={(e) => setPoSearch(e.target.value)}
+                placeholder="Tìm mã PO, nhà cung cấp, SKU..."
+                className="pl-8 pr-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 placeholder-slate-500 w-48 focus:outline-none focus:border-blue-500"
+              />
+            </div>
             <select
               value={poVendorFilter}
               onChange={(e) => setPoVendorFilter(e.target.value)}
-              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200"
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
             >
               <option value="ALL">Tất cả Nhà cung cấp</option>
               {vendors.map((v) => (
@@ -619,12 +850,22 @@ export const HqProcurementPage = () => {
             <select
               value={poStatusFilter}
               onChange={(e) => setPoStatusFilter(e.target.value)}
-              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200"
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
             >
               <option value="ALL">Mọi trạng thái PO</option>
-              <option value="ORDERED">ORDERED (Chờ nhận)</option>
-              <option value="RECEIVED">RECEIVED (Đã nhập kho)</option>
-              <option value="CANCELLED">CANCELLED (Đã hủy)</option>
+              <option value="ORDERED">Chờ nhận hàng</option>
+              <option value="PARTIALLY_RECEIVED">Nhận một phần</option>
+              <option value="RECEIVED">Đã nhập kho</option>
+              <option value="CANCELLED">Đã hủy</option>
+            </select>
+            <select
+              value={poPaymentFilter}
+              onChange={(e) => setPoPaymentFilter(e.target.value)}
+              className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-slate-200 cursor-pointer"
+            >
+              <option value="ALL">Mọi thanh toán</option>
+              <option value="UNPAID_OR_PARTIAL">Chưa thanh toán đủ</option>
+              <option value="DUE_OR_OVERDUE">Quá hạn / Sắp đến hạn thanh toán</option>
             </select>
           </div>
         )}
@@ -635,10 +876,10 @@ export const HqProcurementPage = () => {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead>
-              <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
-                <th className="py-3 px-4">Mã &amp; Tên NCC</th>
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                <th className="py-3 px-4">Mã &amp; Tên nhà cung cấp</th>
                 <th className="py-3 px-4">Liên hệ</th>
-                <th className="py-3 px-4 text-right">Hạn TT</th>
+                <th className="py-3 px-4 text-right">Hạn thanh toán</th>
                 <th className="py-3 px-4 text-right">Đã nhập</th>
                 <th className="py-3 px-4 text-right">Đã trả</th>
                 <th className="py-3 px-4 text-right">Còn nợ</th>
@@ -646,17 +887,26 @@ export const HqProcurementPage = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
-              {vendors.length === 0 ? (
+              {filteredVendors.length === 0 ? (
                 <tr>
                   <td colSpan="7" className="py-8 text-center text-slate-500">
-                    Chưa có Nhà cung cấp nào. Bấm &quot;Thêm NCC&quot; để khởi tạo.
+                    {vendors.length === 0
+                      ? 'Chưa có Nhà cung cấp nào. Bấm "Thêm nhà cung cấp" để khởi tạo.'
+                      : 'Không có Nhà cung cấp nào khớp với bộ lọc.'}
                   </td>
                 </tr>
               ) : (
-                vendors.map((v) => (
+                filteredVendors.map((v) => (
                   <tr key={v._id} className="hover:bg-slate-800/30">
                     <td className="py-3 px-4">
-                      <div className="font-bold text-white">{v.name}</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-white">{v.name}</span>
+                        {v.isActive === false && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold">
+                            Ngừng hợp tác
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] font-mono text-cyan-400">
                         {v.vendorCode} {v.taxCode ? `• MST: ${v.taxCode}` : ''}
                       </div>
@@ -715,7 +965,7 @@ export const HqProcurementPage = () => {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-300">
             <thead>
-              <tr className="bg-slate-950 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
+              <tr className="bg-slate-950/90 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 <th className="py-3 px-4">Mã PO</th>
                 <th className="py-3 px-4">Nhà cung cấp / Kho</th>
                 <th className="py-3 px-4">Danh sách hàng</th>
@@ -734,7 +984,11 @@ export const HqProcurementPage = () => {
                 </tr>
               ) : (
                 filteredPurchaseOrders.map((po) => (
-                  <tr key={po._id} className="hover:bg-slate-800/30">
+                  <tr
+                    key={po._id}
+                    onClick={() => setDetailPo(po)}
+                    className="hover:bg-slate-800/40 transition-colors cursor-pointer"
+                  >
                     <td className="py-3 px-4 font-mono font-bold text-cyan-400">
                       <div>{po.poCode}</div>
                       <div className="text-[10px] text-slate-400 font-sans">
@@ -751,7 +1005,7 @@ export const HqProcurementPage = () => {
                       {(po.items || []).map((it) => (
                         <div key={it.productSkuId} className="text-[11px]">
                           <span className="font-mono text-cyan-300">{it.sku}</span> • SL:{' '}
-                          <strong>{it.status === 'RECEIVED' || po.status === 'RECEIVED' ? it.receivedQty : it.orderedQty}</strong> @{' '}
+                          <strong>{Number(it.receivedQty || 0)} / {it.orderedQty} đã nhận</strong> @{' '}
                           {formatVnd(it.unitCost)}
                         </div>
                       ))}
@@ -764,14 +1018,24 @@ export const HqProcurementPage = () => {
                         {po.status}
                       </span>
                     </td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${PAYMENT_BADGES[po.paymentStatus] || ''}`}>
-                        {po.paymentStatus} ({formatVnd(po.paidAmount)}/{formatVnd(po.totalAmount)})
-                      </span>
+                    <td className="py-3 px-4 space-y-1">
+                      <div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${PAYMENT_BADGES[po.paymentStatus] || ''}`}>
+                          {po.paymentStatus} ({formatVnd(po.paidAmount)}/{formatVnd(po.totalAmount)})
+                        </span>
+                      </div>
+                      {(() => {
+                        const due = getPoDueBadge(po);
+                        return due ? (
+                          <span className={`inline-block px-2 py-0.5 rounded border text-[10px] font-semibold ${due.cls}`}>
+                            {due.text}
+                          </span>
+                        ) : null;
+                      })()}
                     </td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                        {['DRAFT', 'ORDERED'].includes(po.status) && (
+                        {['DRAFT', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(po.status) && (
                           <>
                             <button
                               type="button"
@@ -779,27 +1043,19 @@ export const HqProcurementPage = () => {
                               className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Nhận hàng</span>
+                              <span>{po.status === 'PARTIALLY_RECEIVED' ? 'Nhận tiếp' : 'Nhận hàng'}</span>
                             </button>
-                            <button
+                            {po.status !== 'PARTIALLY_RECEIVED' && <button
                               type="button"
-                              onClick={() => handleCancelPo(po)}
+                              onClick={() => setConfirmCancelPo(po)}
                               className="px-2 py-1.5 bg-rose-600/20 hover:bg-rose-600/40 border border-rose-500/40 text-rose-300 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                               title="Hủy phiếu nhập"
                             >
                               <Ban className="w-3 h-3" />
                               <span>Hủy</span>
-                            </button>
+                            </button>}
                           </>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => setDetailPo(po)}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg cursor-pointer"
-                          title="Chi tiết & Lịch sử thanh toán"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                        </button>
                         <button
                           type="button"
                           onClick={() => setPrintingPo(po)}
@@ -820,7 +1076,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Add/Edit Vendor */}
       {showVendorModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowVendorModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">
@@ -841,7 +1102,7 @@ export const HqProcurementPage = () => {
             <form onSubmit={handleSaveVendor} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-slate-300 block mb-1">Mã NCC *</label>
+                  <label className="text-slate-300 block mb-1">Mã nhà cung cấp *</label>
                   <input
                     required
                     minLength={2}
@@ -852,7 +1113,7 @@ export const HqProcurementPage = () => {
                   />
                 </div>
                 <div>
-                  <label className="text-slate-300 block mb-1">SĐT liên hệ * (tối thiểu 8 số)</label>
+                  <label className="text-slate-300 block mb-1">Số điện thoại liên hệ * (tối thiểu 8 số)</label>
                   <input
                     required
                     minLength={8}
@@ -933,6 +1194,17 @@ export const HqProcurementPage = () => {
                   className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg"
                 />
               </div>
+              {editingVendor && (
+                <label className="flex items-center gap-2 text-slate-200 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={vendorForm.isActive}
+                    onChange={(e) => setVendorForm({ ...vendorForm, isActive: e.target.checked })}
+                    className="rounded accent-emerald-500 cursor-pointer"
+                  />
+                  <span className="font-semibold">Đang hợp tác (cho phép tạo phiếu nhập mới)</span>
+                </label>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -952,7 +1224,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Create PO */}
       {showPoModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowPoModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">Tạo Phiếu Nhập Mua Kho Tổng (PO)</h3>
@@ -979,11 +1256,13 @@ export const HqProcurementPage = () => {
                     className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg"
                   >
                     <option value="">-- Chọn Nhà cung cấp --</option>
-                    {vendors.map((v) => (
-                      <option key={v._id} value={v._id}>
-                        {v.vendorCode} - {v.name}
-                      </option>
-                    ))}
+                    {vendors
+                      .filter((v) => v.isActive !== false)
+                      .map((v) => (
+                        <option key={v._id} value={v._id}>
+                          {v.vendorCode} - {v.name}
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -1008,16 +1287,38 @@ export const HqProcurementPage = () => {
                   <span className="font-bold text-slate-200">
                     Mặt hàng đặt nhập ({products.length} sản phẩm khả dụng)
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={poCategoryFilter}
+                      onChange={(e) => setPoCategoryFilter(e.target.value)}
+                      className="px-2.5 py-1 bg-slate-950 border border-slate-700 rounded-lg text-[11px] text-slate-200 cursor-pointer"
+                    >
+                      <option value="ALL">Tất cả danh mục</option>
+                      {categories.map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.parentId ? `↳ ${c.name}` : c.name}
+                        </option>
+                      ))}
+                    </select>
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
                       <input
                         value={productSearch}
                         onChange={(e) => setProductSearch(e.target.value)}
                         placeholder="Lọc nhanh SP / SKU..."
-                        className="pl-8 pr-2.5 py-1 bg-slate-950 border border-slate-700 rounded-lg text-[11px] w-44"
+                        className="pl-8 pr-2.5 py-1 bg-slate-950 border border-slate-700 rounded-lg text-[11px] w-40"
                       />
                     </div>
+                    <button
+                      type="button"
+                      onClick={handleLoadLowStockSuggestions}
+                      disabled={loadingLowStock}
+                      className="px-2.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-lg text-amber-300 font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      title="Nạp nhanh các SKU đang thiếu dưới định mức Min/Max"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>{loadingLowStock ? 'Đang nạp...' : 'Nạp hàng sắp hết'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() =>
@@ -1069,7 +1370,7 @@ export const HqProcurementPage = () => {
                           }}
                           className="w-full px-2 py-1.5 bg-slate-900 text-slate-100 border border-slate-700 rounded-lg"
                         >
-                          <option value="" className="bg-slate-900 text-slate-300">-- Chọn SP --</option>
+                          <option value="" className="bg-slate-900 text-slate-300">-- Chọn sản phẩm --</option>
                           {dropdownProds.map((p) => (
                             <option key={p._id} value={p._id} className="bg-slate-900 text-slate-100">
                               {p.brand ? `[${p.brand}] ` : ''}{p.name}
@@ -1104,7 +1405,7 @@ export const HqProcurementPage = () => {
                         </select>
                       </div>
                       <div className="col-span-2">
-                        <label className="text-[10px] text-slate-400 block mb-1">SL</label>
+                        <label className="text-[10px] text-slate-400 block mb-1">Số lượng</label>
                         <input
                           type="number"
                           min="1"
@@ -1185,7 +1486,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Receive PO & Scan Serials */}
       {receivingPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setReceivingPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2">
@@ -1205,11 +1511,12 @@ export const HqProcurementPage = () => {
             )}
 
             <form onSubmit={handleConfirmReceivePo} className="space-y-3 text-xs">
-              {(receivingPo.items || []).map((it) => {
+              {(receivingPo.items || []).filter((item) => Number(item.receivedQty || 0) < Number(item.orderedQty || 0)).map((it) => {
                 const key = String(it.productSkuId);
-                const inp = serialInputs[key] || { receivedQty: it.orderedQty, serialsText: '' };
+                const remainingQty = Math.max(0, Number(it.orderedQty || 0) - Number(it.receivedQty || 0));
+                const inp = serialInputs[key] || { receivedQty: remainingQty, serialsText: '' };
                 const enteredSerials = parseSerialsFromText(inp.serialsText);
-                const targetQty = Math.max(1, Number(inp.receivedQty || 0));
+                const targetQty = Math.max(1, Number(inp.receivedQty ?? remainingQty));
                 const isExactCount = enteredSerials.length === targetQty;
 
                 return (
@@ -1219,7 +1526,7 @@ export const HqProcurementPage = () => {
                         <span className="font-bold text-white">{it.productName}</span>{' '}
                         <span className="font-mono text-cyan-400">({it.sku})</span>
                       </div>
-                      <span className="text-amber-300 font-mono">Đặt: {it.orderedQty} • {formatVnd(it.unitCost)}</span>
+                      <span className="text-amber-300 font-mono">Đã nhận {it.receivedQty || 0} / {it.orderedQty} • Còn {remainingQty} • {formatVnd(it.unitCost)}</span>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
@@ -1227,6 +1534,7 @@ export const HqProcurementPage = () => {
                         <input
                           type="number"
                           min="1"
+                          max={remainingQty}
                           value={inp.receivedQty}
                           onChange={(e) =>
                             setSerialInputs({
@@ -1252,19 +1560,40 @@ export const HqProcurementPage = () => {
                             )}
                           </label>
                           {it.isSerialManaged && (
-                            <label className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-md text-[10px] text-cyan-300 font-semibold inline-flex items-center gap-1 cursor-pointer">
-                              <Upload className="w-3 h-3" />
-                              <span>Nạp Excel/CSV</span>
-                              <input
-                                type="file"
-                                accept=".xlsx,.xls,.csv,.txt"
-                                className="hidden"
-                                onChange={(e) => {
-                                  handleUploadSerialFileForSku(key, e.target.files?.[0]);
-                                  e.target.value = '';
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleanPo = String(receivingPo.poCode || 'PO').replace(/[^A-Z0-9]/gi, '').slice(-6).toUpperCase();
+                                  const cleanSku = String(it.sku || 'SKU').replace(/[^A-Z0-9]/gi, '').slice(0, 6).toUpperCase();
+                                  const demoList = Array.from({ length: targetQty }, (_, idx) =>
+                                    `SN-${cleanPo}-${cleanSku}-${String(idx + 1).padStart(3, '0')}`
+                                  );
+                                  setSerialInputs({
+                                    ...serialInputs,
+                                    [key]: { ...inp, serialsText: demoList.join('\n') }
+                                  });
                                 }}
-                              />
-                            </label>
+                                className="px-2 py-0.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-md text-[10px] text-amber-300 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                title="Tự sinh mã Serial mẫu đúng số lượng để test nhanh"
+                              >
+                                <Wand2 className="w-3 h-3" />
+                                <span>Sinh {targetQty} mã mẫu</span>
+                              </button>
+                              <label className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-md text-[10px] text-cyan-300 font-semibold inline-flex items-center gap-1 cursor-pointer">
+                                <Upload className="w-3 h-3" />
+                                <span>Nạp Excel/CSV</span>
+                                <input
+                                  type="file"
+                                  accept=".xlsx,.xls,.csv,.txt"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    handleUploadSerialFileForSku(key, e.target.files?.[0]);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            </div>
                           )}
                         </div>
                         <textarea
@@ -1300,7 +1629,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Detail & Payment History */}
       {detailPo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setDetailPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
@@ -1325,7 +1659,7 @@ export const HqProcurementPage = () => {
                     <span className="font-mono font-bold">{formatVnd(it.subtotal)}</span>
                   </div>
                   <div className="text-[11px] text-slate-400">
-                    Đặt: {it.orderedQty} • Thực nhận: {detailPo.status === 'RECEIVED' ? it.receivedQty : '--'} • Đơn giá: {formatVnd(it.unitCost)}
+                    Đặt: {it.orderedQty} • Thực nhận: {Number(it.receivedQty || 0)} • Đơn giá: {formatVnd(it.unitCost)}
                   </div>
                   {Array.isArray(it.serials) && it.serials.length > 0 && (
                     <div className="text-[10px] font-mono text-emerald-300 break-all">
@@ -1390,7 +1724,12 @@ export const HqProcurementPage = () => {
 
       {/* Modal Vendor Payment */}
       {payingVendor && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPayingVendor(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="font-bold text-sm text-white">Thanh toán công nợ: {payingVendor.name}</h3>
@@ -1415,7 +1754,26 @@ export const HqProcurementPage = () => {
                 <label className="text-slate-300 block mb-1">Gắn theo phiếu PO (tùy chọn)</label>
                 <select
                   value={paymentForm.purchaseOrderId}
-                  onChange={(e) => setPaymentForm({ ...paymentForm, purchaseOrderId: e.target.value })}
+                  onChange={(e) => {
+                    const poId = e.target.value;
+                    if (!poId) {
+                      setPaymentForm({
+                        ...paymentForm,
+                        purchaseOrderId: '',
+                        amount: String(payingVendor.outstandingDebt || '')
+                      });
+                    } else {
+                      const targetPo = purchaseOrders.find((p) => String(p._id) === String(poId));
+                      const remaining = targetPo
+                        ? Math.max(0, Number(targetPo.receivedTotalAmount || targetPo.totalAmount || 0) - Number(targetPo.paidAmount || 0))
+                        : payingVendor.outstandingDebt;
+                      setPaymentForm({
+                        ...paymentForm,
+                        purchaseOrderId: poId,
+                        amount: String(remaining)
+                      });
+                    }
+                  }}
                   className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg"
                 >
                   <option value="">-- Thanh toán công nợ tổng (Tự động gạch nợ FIFO) --</option>
@@ -1423,12 +1781,12 @@ export const HqProcurementPage = () => {
                     .filter(
                       (p) =>
                         String(p.vendorId?._id || p.vendorId) === String(payingVendor._id) &&
-                        p.status === 'RECEIVED' &&
+                        ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(p.status) &&
                         p.paymentStatus !== 'PAID'
                     )
                     .map((p) => (
                       <option key={p._id} value={p._id}>
-                        {p.poCode} (Còn nợ {formatVnd(Number(p.totalAmount) - Number(p.paidAmount || 0))})
+                        {p.poCode} (Còn nợ {formatVnd(Math.max(0, Number(p.receivedTotalAmount || p.totalAmount) - Number(p.paidAmount || 0)))})
                       </option>
                     ))}
                 </select>
@@ -1462,6 +1820,45 @@ export const HqProcurementPage = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Confirm Cancel PO */}
+      {confirmCancelPo && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setConfirmCancelPo(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+        >
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400">
+                <Ban className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-bold text-sm text-white">Xác nhận hủy phiếu nhập?</h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Bạn có chắc chắn muốn hủy phiếu nhập <strong className="text-cyan-300 font-mono">{confirmCancelPo.poCode}</strong> của nhà cung cấp <strong className="text-slate-200">{confirmCancelPo.vendorId?.name || '--'}</strong> không? Thao tác này không thể hoàn tác.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setConfirmCancelPo(null)}
+                className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelPo}
+                className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 rounded-xl text-xs font-bold text-white cursor-pointer"
+              >
+                Xác nhận hủy PO
+              </button>
+            </div>
           </div>
         </div>
       )}

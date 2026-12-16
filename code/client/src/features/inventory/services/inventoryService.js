@@ -52,15 +52,27 @@ const normalizeBranchInventoryItem = (inv) => {
     sku: sku.sku || sku.code || 'SKU-GEN',
     barcode: sku.sku || sku.code || '8938500000000',
     productName: prod.name || 'Sản phẩm công nghệ',
+    categoryId:
+      typeof prod.categoryId === 'object' ? prod.categoryId?._id || null : prod.categoryId || null,
     category:
       typeof prod.categoryId === 'object'
         ? prod.categoryId?.name || 'Thiết bị'
         : prod.category || 'Thiết bị',
-    shelfLocation: inv.shelfLocation || 'Kệ A-01',
+    parentCategory:
+      typeof prod.categoryId === 'object' &&
+      prod.categoryId?.parentId &&
+      typeof prod.categoryId.parentId === 'object'
+        ? prod.categoryId.parentId.name
+        : typeof prod.categoryId === 'object'
+        ? prod.categoryId?.name || 'Thiết bị'
+        : prod.category || 'Thiết bị',
+    shelfLocation: inv.shelfLocation || '',
     quantityPhysical: qty,
     quantityReserved: 0,
     quantityAvailable: qty,
-    lowStockThreshold: 3,
+    minStock: Number(inv.minStock || 0),
+    maxStock: Number(inv.maxStock || 0),
+    lowStockThreshold: Number(inv.minStock) > 0 ? Number(inv.minStock) : 3,
     unitPrice: sku.salePrice || sku.price || 0,
     hasSerial: prod.isSerialManaged !== undefined ? prod.isSerialManaged : true,
     serials: rawSerials,
@@ -180,6 +192,16 @@ export const inventoryService = {
     return res?.data?.request || null;
   },
 
+  cancelTransferRequest: async (id, payload = {}) => {
+    const res = await apiClient.patch(`/inventory/transfer-requests/${id}/cancel`, payload);
+    return res?.data?.request || null;
+  },
+
+  dispatchTransfer: async (id, payload = {}) => {
+    const res = await apiClient.patch(`/inventory/transfers/${id}/dispatch`, payload);
+    return res?.data?.transfer || null;
+  },
+
   getDefectiveSerials: async (params = {}) => {
     const query = new URLSearchParams(params).toString();
     const res = await apiClient.get(`/inventory/rma-outbound/defective-serials${query ? `?${query}` : ''}`);
@@ -197,8 +219,23 @@ export const inventoryService = {
     return res?.data?.rmaOutbound || null;
   },
 
+  completeRmaOutbound: async (id, payload) => {
+    const res = await apiClient.patch(`/inventory/rma-outbound/${id}/complete`, payload);
+    return res?.data?.rmaOutbound || null;
+  },
+
+  markSerialDefective: async (payload) => {
+    const res = await apiClient.post('/inventory/rma-outbound/mark-defective', payload);
+    return res?.data?.serial || null;
+  },
+
   adjustStock: async (payload) => {
     const res = await apiClient.post('/inventory/adjust', payload);
+    return res?.data || res;
+  },
+
+  updateShelfLocation: async (payload) => {
+    const res = await apiClient.patch('/inventory/shelf-location', payload);
     return res?.data || res;
   },
 
@@ -214,6 +251,8 @@ export const inventoryService = {
       if (params.branchId) query.append('branchId', params.branchId);
       if (params.status) query.append('status', params.status);
       if (params.search) query.append('search', params.search);
+      if (params.page) query.append('page', String(params.page));
+      query.append('limit', String(params.limit || 200));
 
       const res = await apiClient.get(`/serials?${query.toString()}`);
       const list = Array.isArray(res?.data)
@@ -229,6 +268,36 @@ export const inventoryService = {
       if (import.meta.env.DEV) {
         console.error('[inventoryService.getSerials] Lỗi tải serials:', err);
       }
+      return [];
+    }
+  },
+
+  getAllSerialNumbers: async (params = {}) => {
+    try {
+      const buildQs = (pageNum) => {
+        const query = new URLSearchParams();
+        if (params.productSkuId) query.append('productSkuId', params.productSkuId);
+        if (params.branchId) query.append('branchId', params.branchId);
+        if (params.status) query.append('status', params.status);
+        query.append('page', String(pageNum));
+        query.append('limit', '200');
+        return query.toString();
+      };
+
+      const firstRes = await apiClient.get(`/serials?${buildQs(1)}`);
+      const extract = (r) =>
+        Array.isArray(r?.data) ? r.data : Array.isArray(r) ? r : r?.data?.serials || r?.serials || [];
+      const all = [...extract(firstRes)];
+      const totalPages = Math.max(1, Number(firstRes?.meta?.pagination?.totalPages || firstRes?.data?.pagination?.totalPages || 1));
+
+      if (totalPages > 1) {
+        const rest = await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, i) => apiClient.get(`/serials?${buildQs(i + 2)}`))
+        );
+        rest.forEach((r) => all.push(...extract(r)));
+      }
+      return all.map((s) => String(s.serialNumber || '').trim().toUpperCase()).filter(Boolean);
+    } catch {
       return [];
     }
   },

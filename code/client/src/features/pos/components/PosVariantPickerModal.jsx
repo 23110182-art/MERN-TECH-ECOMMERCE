@@ -14,7 +14,12 @@ export const PosVariantPickerModal = ({ isOpen, onClose, groupedProduct, onSelec
   const displayName = groupedProduct.baseName || groupedProduct.name;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+    >
       <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full overflow-hidden shadow-2xl text-xs">
         {/* Header */}
         <div className="px-4 py-3.5 border-b border-slate-800 bg-slate-950/70 flex items-center justify-between gap-3">

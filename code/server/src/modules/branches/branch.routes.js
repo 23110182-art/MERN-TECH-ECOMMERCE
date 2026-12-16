@@ -11,6 +11,13 @@ const router = Router();
 // Public routes
 // Note: /nearby MUST be declared before /:id to avoid router treating 'nearby' as an ID parameter
 router.get('/nearby', validateDto(nearbyBranchSchema, 'query'), BranchController.getNearbyBranches);
+// Admin/Manager: Branch revenue benchmark (must be before /:id)
+router.get(
+  '/:id/revenue-benchmark',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  BranchController.getBranchRevenueBenchmark
+);
 router.get('/', BranchController.getAllBranches);
 router.get('/:id', BranchController.getBranchById);
 

@@ -16,6 +16,8 @@ import { SettlementService } from '../accounting/settlement.service.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { APPROVAL_THRESHOLDS } from '../approvals/approval.model.js';
+import { sendOrderConfirmationEmail } from '../../utils/mailer.js';
+import { Delivery } from '../delivery/delivery.model.js';
 import { PromotionService } from '../promotions/promotion.service.js';
 import { LoyaltyService } from '../loyalty/loyalty.service.js';
 import { DeliveryService } from '../delivery/delivery.service.js';
@@ -357,6 +359,92 @@ export class OrderService {
     return order;
   }
 
+  static async getDeliveryBranches({ branchId, items, shippingAddress }) {
+    const requiredBySku = new Map();
+    for (const item of items) {
+      const skuId = String(item.productSkuId);
+      requiredBySku.set(skuId, (requiredBySku.get(skuId) || 0) + item.quantity);
+    }
+
+    const activeBranches = await Branch.find({ isActive: true })
+      .sort({ isHeadquarter: 1, createdAt: 1 })
+      .lean();
+
+    if (activeBranches.length === 0) {
+      throw new AppError('Hiện không có chi nhánh nào đang hoạt động.', 404, 'BRANCH_NOT_FOUND');
+    }
+
+    const retailBranches = activeBranches.filter((b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ');
+    const hqBranches = activeBranches.filter((b) => b.isHeadquarter || b.branchCode === 'BR-HQ');
+    const hasShippingCoords =
+      typeof shippingAddress?.lat === 'number' &&
+      typeof shippingAddress?.lng === 'number' &&
+      Number.isFinite(shippingAddress.lat) &&
+      Number.isFinite(shippingAddress.lng);
+
+    const calcHaversineKm = (lat1, lng1, lat2, lng2) => {
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const R = 6371;
+      const dLat = toRad(lat2 - lat1);
+      const dLng = toRad(lng2 - lng1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    let orderedRetail;
+    if (hasShippingCoords) {
+      orderedRetail = [...retailBranches].sort((a, b) => {
+        const aCoords = a.location?.coordinates;
+        const bCoords = b.location?.coordinates;
+        const aDist =
+          Array.isArray(aCoords) && aCoords.length >= 2
+            ? calcHaversineKm(shippingAddress.lat, shippingAddress.lng, Number(aCoords[1]), Number(aCoords[0]))
+            : Infinity;
+        const bDist =
+          Array.isArray(bCoords) && bCoords.length >= 2
+            ? calcHaversineKm(shippingAddress.lat, shippingAddress.lng, Number(bCoords[1]), Number(bCoords[0]))
+            : Infinity;
+        return aDist - bDist;
+      });
+    } else {
+      const preferredBranch = branchId
+        ? retailBranches.find((b) => b._id.toString() === branchId.toString())
+        : null;
+      orderedRetail = [
+        ...(preferredBranch ? [preferredBranch] : []),
+        ...retailBranches.filter((b) => !preferredBranch || b._id.toString() !== preferredBranch._id.toString())
+      ];
+    }
+
+    const orderedCandidates = [...orderedRetail, ...hqBranches];
+
+    const skuObjectIds = Array.from(requiredBySku.keys()).map((id) => new mongoose.Types.ObjectId(id));
+    const invRows = await BranchInventory.find({
+      branchId: { $in: orderedCandidates.map((b) => b._id) },
+      productSkuId: { $in: skuObjectIds }
+    })
+      .select('branchId productSkuId quantity')
+      .lean();
+
+    const invByBranch = new Map();
+    for (const row of invRows) {
+      const bKey = row.branchId.toString();
+      if (!invByBranch.has(bKey)) invByBranch.set(bKey, new Map());
+      invByBranch.get(bKey).set(row.productSkuId.toString(), Number(row.quantity || 0));
+    }
+
+    return orderedCandidates.filter((b) => {
+      const branchStock = invByBranch.get(b._id.toString());
+      if (!branchStock) return false;
+      for (const [skuKey, reqQty] of requiredBySku.entries()) {
+        if ((branchStock.get(skuKey) || 0) < reqQty) return false;
+      }
+      return true;
+    });
+  }
+
   /**
    * Luồng Đặt hàng B2C trực tuyến (B2C Checkout)
    * Quyền: CUSTOMER hoặc Khách vãng lai
@@ -365,11 +453,7 @@ export class OrderService {
   static async createB2cOrder(payload, currentUser) {
     const { branchId, items, shippingAddress, paymentMethod, fulfillmentMethod = FULFILLMENT_METHODS.DELIVERY } = payload;
 
-    const branch = await Branch.findById(branchId).lean();
-    if (!branch || !branch.isActive) {
-      throw new AppError('Chi nhánh nhận đơn không tồn tại hoặc đã tạm dừng hoạt động.', 404, 'BRANCH_NOT_FOUND');
-    }
-
+    // 1. Validate sản phẩm & biến thể SKU trước
     const enrichedItems = [];
 
     for (const item of items) {
@@ -395,18 +479,22 @@ export class OrderService {
         serialsAssigned: []
       });
     }
-    const customerId = currentUser?.role === USER_ROLES.CUSTOMER ? currentUser.id || currentUser._id : null;
-    const quote = await PromotionService.quote({
-      items: enrichedItems,
-      branchId,
-      channel: 'ONLINE',
-      couponCode: payload.couponCode,
-      customerId,
-      phone: shippingAddress.phone
-    });
-    if (payload.expectedTotal != null && payload.expectedTotal !== quote.totalAmount) {
-      throw new AppError('Giá hoặc ưu đãi đã thay đổi. Vui lòng kiểm tra lại tổng tiền.', 409, 'PRICE_CHANGED');
+
+    let candidates;
+    if (fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      const branch = await Branch.findById(branchId).lean();
+      if (!branch || !branch.isActive || branch.isHeadquarter || branch.branchCode === 'BR-HQ') {
+        throw new AppError('Chi nhánh nhận đơn không tồn tại hoặc đã tạm dừng hoạt động.', 404, 'BRANCH_NOT_FOUND');
+      }
+      candidates = [branch];
+    } else {
+      candidates = await this.getDeliveryBranches({ branchId, items: enrichedItems, shippingAddress });
     }
+    if (candidates.length === 0) {
+      throw new AppError('Một số sản phẩm trong giỏ hàng hiện không đủ tồn kho trên toàn hệ thống.', 409, 'PRODUCT_OUT_OF_STOCK');
+    }
+
+    const customerId = currentUser?.role === USER_ROLES.CUSTOMER ? currentUser.id || currentUser._id : null;
 
     let orderCode;
     let isCodeUnique = false;
@@ -416,34 +504,116 @@ export class OrderService {
       if (!existing) isCodeUnique = true;
     }
 
-    const order = await this.persistCheckout({
-      orderCode,
-      orderType: ORDER_TYPES.B2C_ONLINE,
-      fulfillmentMethod,
-      branchId,
-      customerId,
-      customerInfo: {
-        fullName: shippingAddress.fullName,
-        phone: shippingAddress.phone,
-        address: shippingAddress.address
-      },
-      items: enrichedItems.map((item, index) => ({ ...item, promotionDiscountAmount: quote.lineDiscounts[index] || 0 })),
-      promotion: quote.applied,
-      discountAmount: quote.discountAmount,
-      totalAmount: quote.totalAmount,
-      paymentMethod,
-      paymentStatus: quote.totalAmount === 0 ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.PENDING,
-      holdExpiresAt: paymentMethod === PAYMENT_METHODS.VNPAY && quote.totalAmount > 0
-        ? new Date(Date.now() + 30 * 60 * 1000)
-        : null,
-      orderStatus: ORDER_STATUS.PENDING
-    }, quote);
+    let order;
+    let stockError;
+    let quoteError;
+    for (const candidate of candidates) {
+      let quote;
+      try {
+        quote = await PromotionService.quote({
+          items: enrichedItems,
+          branchId: candidate._id,
+          channel: 'ONLINE',
+          couponCode: payload.couponCode,
+          customerId,
+          phone: shippingAddress.phone
+        });
+      } catch (err) {
+        if (err.errorCode !== 'COUPON_NOT_APPLICABLE') throw err;
+        quoteError ??= err;
+        continue;
+      }
+      if (payload.expectedTotal != null && payload.expectedTotal !== quote.totalAmount) {
+        quoteError ??= new AppError('Giá hoặc ưu đãi đã thay đổi. Vui lòng kiểm tra lại tổng tiền.', 409, 'PRICE_CHANGED');
+        continue;
+      }
+      try {
+        order = await this.persistCheckout({
+          orderCode,
+          orderType: ORDER_TYPES.B2C_ONLINE,
+          fulfillmentMethod,
+          branchId: candidate._id,
+          customerId,
+          customerInfo: {
+            fullName: shippingAddress.fullName,
+            phone: shippingAddress.phone,
+            address: shippingAddress.address,
+            lat: typeof shippingAddress?.lat === 'number' ? shippingAddress.lat : null,
+            lng: typeof shippingAddress?.lng === 'number' ? shippingAddress.lng : null
+          },
+          items: enrichedItems.map((item, index) => ({ ...item, promotionDiscountAmount: quote.lineDiscounts[index] || 0 })),
+          promotion: quote.applied,
+          discountAmount: quote.discountAmount,
+          totalAmount: quote.totalAmount,
+          paymentMethod,
+          paymentStatus: quote.totalAmount === 0 ? PAYMENT_STATUS.PAID : PAYMENT_STATUS.PENDING,
+          holdExpiresAt: paymentMethod === PAYMENT_METHODS.VNPAY && quote.totalAmount > 0
+            ? new Date(Date.now() + 30 * 60 * 1000)
+            : null,
+          orderStatus: ORDER_STATUS.PENDING
+        }, quote);
+        break;
+      } catch (err) {
+        if (err.errorCode !== 'PRODUCT_OUT_OF_STOCK') throw err;
+        stockError = err;
+      }
+    }
+    if (!order) throw stockError ?? quoteError;
+
     await AuditLogService.record({
-      actor: { ...currentUser, branchId },
+      actor: { ...currentUser, branchId: order.branchId },
       action: AUDIT_ACTIONS.ORDER_ONLINE_CREATE,
       target: { model: 'Order', entityId: order._id, code: order.orderCode },
       changes: { after: { totalAmount: order.totalAmount, promotion: order.promotion, paymentMethod } }
     });
+
+    // Cache tọa độ geocode vào Sổ địa chỉ của khách hàng (nếu khớp địa chỉ chưa có tọa độ)
+    const customerUserId = customerId;
+    if (
+      customerUserId &&
+      typeof shippingAddress?.lat === 'number' &&
+      typeof shippingAddress?.lng === 'number' &&
+      shippingAddress?.address
+    ) {
+      User.updateOne(
+        {
+          _id: customerUserId,
+          addresses: {
+            $elemMatch: {
+              address: shippingAddress.address.trim(),
+              $or: [{ lat: null }, { lat: { $exists: false } }]
+            }
+          }
+        },
+        {
+          $set: {
+            'addresses.$.lat': shippingAddress.lat,
+            'addresses.$.lng': shippingAddress.lng
+          }
+        }
+      ).catch(() => {});
+    }
+
+    // Gửi email xác nhận đơn hàng bất đồng bộ (không block luồng đặt hàng)
+    (async () => {
+      try {
+        let recipientEmail = shippingAddress?.email?.trim() || '';
+        if (!recipientEmail && customerUserId) {
+          const cus = await User.findById(customerUserId).select('email').lean();
+          recipientEmail = cus?.email || '';
+        }
+        if (recipientEmail) {
+          const resolvedBranch = await Branch.findById(order.branchId).select('name address').lean();
+          await sendOrderConfirmationEmail({
+            to: recipientEmail,
+            order,
+            branch: resolvedBranch
+          });
+        }
+      } catch {
+        // ignore mail errors
+      }
+    })();
 
     return order;
   }
@@ -510,8 +680,47 @@ export class OrderService {
       .limit(limit)
       .lean();
 
+    const allSerialNumbers = Array.from(
+      new Set(
+        orders.flatMap((ord) =>
+          (ord.items || []).flatMap((it) =>
+            Array.isArray(it.serialsAssigned) ? it.serialsAssigned : []
+          )
+        )
+      )
+    );
+
+    const serialWarrantyMap = new Map();
+    if (allSerialNumbers.length > 0) {
+      const serialDocs = await Serial.find({ serialNumber: { $in: allSerialNumbers } })
+        .select('serialNumber status soldAt warrantyEndDate')
+        .lean();
+      for (const s of serialDocs) {
+        serialWarrantyMap.set(s.serialNumber, {
+          status: s.status,
+          soldAt: s.soldAt || null,
+          warrantyEndDate: s.warrantyEndDate || null
+        });
+      }
+    }
+
+    const enrichedOrders = orders.map((ord) => {
+      const serialWarranties = {};
+      for (const it of ord.items || []) {
+        for (const sn of it.serialsAssigned || []) {
+          if (serialWarrantyMap.has(sn)) {
+            serialWarranties[sn] = serialWarrantyMap.get(sn);
+          }
+        }
+      }
+      return {
+        ...ord,
+        serialWarranties
+      };
+    });
+
     return {
-      orders,
+      orders: enrichedOrders,
       total,
       page,
       limit,
@@ -558,23 +767,62 @@ export class OrderService {
     if (targetBranchId) {
       filter.branchId = targetBranchId;
     }
-    if (query.orderStatus) {
-      filter.orderStatus = query.orderStatus;
+    if (query.orderStatus && query.orderStatus !== 'ALL') {
+      const statuses = String(query.orderStatus)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (statuses.length > 1) {
+        filter.orderStatus = { $in: statuses };
+      } else if (statuses.length === 1) {
+        filter.orderStatus = statuses[0];
+      }
+    } else if (query.excludeStatuses) {
+      const excluded = String(query.excludeStatuses)
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (excluded.length > 0) {
+        filter.orderStatus = { $nin: excluded };
+      }
     }
     if (query.orderType) {
       filter.orderType = query.orderType;
     }
-    if (query.fulfillmentMethod) {
+    if (query.fulfillmentMethod && query.fulfillmentMethod !== 'ALL') {
       filter.fulfillmentMethod = query.fulfillmentMethod;
+    }
+    const andConditions = [];
+    if (query.slaFilter === 'OVERDUE') {
+      const slaCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      filter.createdAt = { $lte: slaCutoff };
+      if (!query.orderStatus || query.orderStatus === 'ALL') {
+        filter.orderStatus = { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKING] };
+      }
+    } else if (query.slaFilter === 'NO_COORDS') {
+      filter.fulfillmentMethod = FULFILLMENT_METHODS.DELIVERY;
+      if (!query.orderStatus || query.orderStatus === 'ALL') {
+        filter.orderStatus = { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING] };
+      }
+      andConditions.push({
+        $or: [{ 'customerInfo.lat': null }, { 'customerInfo.lat': { $exists: false } }]
+      });
     }
     if (query.search && String(query.search).trim()) {
       const q = String(query.search).trim();
       const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      filter.$or = [
-        { orderCode: regex },
-        { 'customerInfo.fullName': regex },
-        { 'customerInfo.phone': regex }
-      ];
+      andConditions.push({
+        $or: [
+          { orderCode: regex },
+          { 'customerInfo.fullName': regex },
+          { 'customerInfo.phone': regex }
+        ]
+      });
+    }
+    if (andConditions.length === 1) {
+      filter.$or = andConditions[0].$or;
+    } else if (andConditions.length > 1) {
+      filter.$and = andConditions;
     }
 
     const total = await Order.countDocuments(filter);
@@ -586,12 +834,102 @@ export class OrderService {
       .limit(limit)
       .lean();
 
+    let summary = null;
+    if (query.includeSummary === 'true') {
+      const summaryExcluded = query.excludeStatuses
+        ? String(query.excludeStatuses)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED];
+      const summaryBase = {
+        ...(targetBranchId ? { branchId: targetBranchId } : {}),
+        ...(query.orderType ? { orderType: query.orderType } : {}),
+        ...(query.fulfillmentMethod && query.fulfillmentMethod !== 'ALL'
+          ? { fulfillmentMethod: query.fulfillmentMethod }
+          : {}),
+        orderStatus: { $nin: summaryExcluded }
+      };
+      const slaCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      const [
+        totalAll,
+        pendingCount,
+        packingCount,
+        readyCount,
+        needSerialCount,
+        clickCollectReadyCount,
+        overdueSlaCount,
+        unlocatedCount,
+        branchLoadAgg
+      ] = await Promise.all([
+        Order.countDocuments(summaryBase),
+        Order.countDocuments({ ...summaryBase, orderStatus: ORDER_STATUS.PENDING }),
+        Order.countDocuments({
+          ...summaryBase,
+          orderStatus: { $in: [ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKING] }
+        }),
+        Order.countDocuments({
+          ...summaryBase,
+          orderStatus: { $in: [ORDER_STATUS.READY_FOR_SHIPPING, ORDER_STATUS.READY_FOR_PICKUP, ORDER_STATUS.SHIPPING] }
+        }),
+        Order.countDocuments({
+          ...summaryBase,
+          orderStatus: { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKING] },
+          $or: [
+            { 'items.serialsAssigned': { $exists: false } },
+            { 'items.serialsAssigned': { $size: 0 } }
+          ]
+        }),
+        Order.countDocuments({
+          ...summaryBase,
+          fulfillmentMethod: FULFILLMENT_METHODS.CLICK_COLLECT,
+          orderStatus: { $ne: ORDER_STATUS.COMPLETED }
+        }),
+        Order.countDocuments({
+          ...summaryBase,
+          orderStatus: { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKING] },
+          createdAt: { $lte: slaCutoff }
+        }),
+        Order.countDocuments({
+          ...summaryBase,
+          fulfillmentMethod: FULFILLMENT_METHODS.DELIVERY,
+          orderStatus: { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING] },
+          $or: [{ 'customerInfo.lat': null }, { 'customerInfo.lat': { $exists: false } }]
+        }),
+        Order.aggregate([
+          {
+            $match: {
+              orderType: ORDER_TYPES.B2C_ONLINE,
+              orderStatus: { $in: [ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING, ORDER_STATUS.PACKING] }
+            }
+          },
+          { $group: { _id: '$branchId', count: { $sum: 1 } } }
+        ])
+      ]);
+      const branchLoads = {};
+      for (const row of branchLoadAgg || []) {
+        if (row?._id) branchLoads[String(row._id)] = Number(row.count || 0);
+      }
+      summary = {
+        totalAll,
+        pendingCount,
+        packingCount,
+        readyCount,
+        needSerialCount,
+        clickCollectReadyCount,
+        overdueSlaCount,
+        unlocatedCount,
+        branchLoads
+      };
+    }
+
     return {
       orders,
       total,
       page,
       limit,
-      totalPages: Math.ceil(total / limit)
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      ...(summary ? { summary } : {})
     };
   }
 
@@ -797,13 +1135,13 @@ export class OrderService {
     };
   }
 
-  static async allocateOrder(orderId, branchId, _currentUser) {
+  static async allocateOrder(orderId, branchId, currentUser) {
+    if (currentUser && currentUser.role !== USER_ROLES.SUPER_ADMIN) {
+      throw new AppError('Chỉ Trụ sở chính (SUPER_ADMIN) mới có quyền điều phối đơn sang chi nhánh khác.', 403, 'ACCESS_DENIED');
+    }
     const order = await Order.findById(orderId);
     if (!order) {
       throw new AppError('Không tìm thấy đơn hàng cần điều phối.', 404, 'ORDER_NOT_FOUND');
-    }
-    if (_currentUser.role !== USER_ROLES.SUPER_ADMIN && String(order.branchId) !== String(_currentUser.branchId)) {
-      throw new AppError('Đơn hàng thuộc chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
     }
     if (![ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING].includes(order.orderStatus) ||
         await DeliveryService.hasActiveForOrder(order._id)) {
@@ -811,6 +1149,13 @@ export class OrderService {
     }
     if (order.promotion && String(branchId) !== String(order.branchId)) {
       throw new AppError('Đơn đã giữ ưu đãi tại chi nhánh. Hãy xử lý tại chi nhánh ban đầu.', 409, 'PROMOTION_BRANCH_LOCKED');
+    }
+    if (order.fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      throw new AppError(
+        'Đơn nhận tại cửa hàng (Click & Collect) do khách hàng tự chọn chi nhánh nên không thể điều phối sang chi nhánh khác.',
+        400,
+        'CLICK_COLLECT_ALLOCATION_FORBIDDEN'
+      );
     }
 
     const branch = await Branch.findById(branchId).lean();
@@ -830,25 +1175,31 @@ export class OrderService {
             productSkuId: item.productSkuId
           }).lean();
 
-          if (targetInv) {
-            const updateRes = await BranchInventory.updateOne(
-              {
-                branchId: newBranchId,
-                productSkuId: item.productSkuId,
-                quantity: { $gte: item.quantity }
-              },
-              { $inc: { quantity: -item.quantity } }
+          if (!targetInv) {
+            throw new AppError(
+              `Sản phẩm '${item.productName}' (${item.sku}) chưa có tồn kho tại chi nhánh điều phối mới.`,
+              409,
+              'PRODUCT_OUT_OF_STOCK'
             );
-
-            if (updateRes.modifiedCount === 0) {
-              throw new AppError(
-                `Sản phẩm '${item.productName}' (${item.sku}) không đủ tồn kho tại chi nhánh điều phối mới.`,
-                409,
-                'PRODUCT_OUT_OF_STOCK'
-              );
-            }
-            deductedNew.push({ branchId: newBranchId, productSkuId: item.productSkuId, quantity: item.quantity });
           }
+
+          const updateRes = await BranchInventory.updateOne(
+            {
+              branchId: newBranchId,
+              productSkuId: item.productSkuId,
+              quantity: { $gte: item.quantity }
+            },
+            { $inc: { quantity: -item.quantity } }
+          );
+
+          if (updateRes.modifiedCount === 0) {
+            throw new AppError(
+              `Sản phẩm '${item.productName}' (${item.sku}) không đủ tồn kho tại chi nhánh điều phối mới.`,
+              409,
+              'PRODUCT_OUT_OF_STOCK'
+            );
+          }
+          deductedNew.push({ branchId: newBranchId, productSkuId: item.productSkuId, quantity: item.quantity });
         }
 
         // Hoàn trả tồn kho cho chi nhánh cũ (nếu có bản ghi BranchInventory tại chi nhánh cũ)
@@ -872,6 +1223,21 @@ export class OrderService {
     order.branchId = branchId;
     order.orderStatus = ORDER_STATUS.PROCESSING;
     await order.save();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.ORDER_ALLOCATE,
+      target: {
+        model: 'Order',
+        entityId: order._id,
+        code: order.orderCode,
+        name: 'Điều phối đơn ' + order.orderCode + ' sang ' + branch.name
+      },
+      changes: {
+        before: { branchId: oldBranchId || null },
+        after: { branchId: newBranchId, orderStatus: order.orderStatus }
+      }
+    });
 
     return order;
   }
@@ -993,13 +1359,26 @@ export class OrderService {
       }
     }
 
+    const previousStatus = order.orderStatus;
     order.orderStatus = readyStatus;
     await order.save();
     await AuditLogService.record({
       actor: { ...currentUser, branchId: order.branchId },
       action: AUDIT_ACTIONS.ORDER_DISPATCH,
-      target: { model: 'Order', entityId: order._id, code: order.orderCode },
-      changes: { after: { orderStatus: readyStatus, serialCount: serials?.length || 0 } }
+      target: {
+        model: 'Order',
+        entityId: order._id,
+        code: order.orderCode,
+        name: `Đóng gói / bàn giao vận chuyển ${order.orderCode}`
+      },
+      changes: {
+        before: { orderStatus: previousStatus },
+        after: {
+          orderStatus: order.orderStatus,
+          assignedSerialCount: (order.items || []).reduce((sum, item) => sum + (item.serialsAssigned || []).length, 0)
+        }
+      },
+      context: { notes: `Đơn được chuẩn bị giao theo phương thức ${order.fulfillmentMethod || 'N/A'}.` }
     });
 
     return order;
@@ -1173,6 +1552,8 @@ export class OrderService {
       }
     }
 
+    const previousStatus = order.orderStatus;
+    const previousPaymentStatus = order.paymentStatus;
     const previousTotal = Number(order.totalAmount || 0);
     const wasPaidOnline = order.paymentStatus === PAYMENT_STATUS.PAID;
     let { serials, items: nextItemsPayload } = payload;
@@ -1330,7 +1711,11 @@ export class OrderService {
       actor: { ...currentUser, branchId: order.branchId },
       action: AUDIT_ACTIONS.ORDER_COMPLETE,
       target: { model: 'Order', entityId: order._id, code: order.orderCode },
-      changes: { after: { orderStatus: order.orderStatus, totalAmount: order.totalAmount, paymentStatus: order.paymentStatus } }
+      changes: {
+        before: { orderStatus: previousStatus, paymentStatus: previousPaymentStatus },
+        after: { orderStatus: order.orderStatus, totalAmount: order.totalAmount, paymentStatus: order.paymentStatus }
+      },
+      context: { notes: "Chênh lệch thanh toán: " + netDelta }
     });
 
     const populated = await Order.findById(order._id)
@@ -1424,6 +1809,7 @@ export class OrderService {
       );
     }
     if (previous.promotion?.promotionId) await PromotionService.release(previous._id, session);
+    await SettlementService.cancelOrderSettlement(previous._id, reason, session);
     await AuditLogService.record({
       actor: { ...actor, branchId: previous.branchId },
       action: AUDIT_ACTIONS.ORDER_CANCEL,
@@ -1493,6 +1879,118 @@ export class OrderService {
       throw new AppError('Khoản hoàn đã được xác nhận bởi thao tác khác.', 409, 'REFUND_ALREADY_RECORDED');
     }
     return updated;
+  }
+
+  /**
+   * Chuyển trạng thái đơn giao tận nơi từ READY_FOR_SHIPPING -> SHIPPING
+   * Quyền: STAFF, BRANCH_MANAGER, SUPER_ADMIN
+   */
+  static async shipOrder(orderId, currentUser) {
+    const order = await Order.findById(orderId);
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (currentUser.role !== USER_ROLES.SUPER_ADMIN) {
+      const orderBranchId = order.branchId?.toString();
+      if (orderBranchId && orderBranchId !== currentUser.branchId?.toString()) {
+        throw new AppError('Bạn không có quyền thao tác đơn hàng thuộc chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
+      }
+    }
+
+    if (order.fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      throw new AppError('Đơn nhận tại cửa hàng không dùng trạng thái đang giao (SHIPPING).', 400, 'INVALID_FULFILLMENT_METHOD');
+    }
+
+    if (order.orderStatus !== ORDER_STATUS.READY_FOR_SHIPPING) {
+      throw new AppError(
+        `Chỉ có thể chuyển sang Đang giao khi đơn ở trạng thái READY_FOR_SHIPPING (hiện tại: ${order.orderStatus}).`,
+        400,
+        'INVALID_ORDER_STATUS'
+      );
+    }
+
+    const shipment = await Delivery.findOne({ orderId: order._id, branchId: order.branchId }).select('_id').lean();
+    if (!shipment) {
+      throw new AppError('Đơn hàng chưa được phân công giao vận.', 409, 'DELIVERY_ASSIGNMENT_REQUIRED');
+    }
+    await DeliveryService.start(shipment._id, currentUser);
+    return Order.findById(order._id);
+  }
+
+  /**
+   * Khách hàng đã đăng nhập tự hủy đơn khi đơn còn ở trạng thái PENDING
+   */
+  static async cancelMyOrder(orderId, payload = {}, currentUser) {
+    const ownerFilter = await OrderService.buildCustomerOwnershipFilter(currentUser.id);
+    const order = await Order.findOne({ $and: [{ _id: orderId }, ownerFilter] });
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng của bạn.', 404, 'ORDER_NOT_FOUND');
+    }
+    if (order.orderStatus !== ORDER_STATUS.PENDING) {
+      throw new AppError(
+        'Chỉ có thể tự hủy đơn khi đơn đang ở trạng thái Chờ xử lý (PENDING). Vui lòng liên hệ chi nhánh để được hỗ trợ.',
+        400,
+        'CANNOT_CANCEL_NON_PENDING_ORDER'
+      );
+    }
+    const reason = payload.reason || 'Khách hàng chủ động hủy đơn trên hệ thống';
+    const paidOnline = order.paymentStatus === PAYMENT_STATUS.PAID && order.paymentMethod !== PAYMENT_METHODS.CASH;
+    const cancelled = await withTransactionIfSupported((session) => this.cancelReservedOrder({
+      _id: order._id,
+      orderStatus: ORDER_STATUS.PENDING,
+      updatedAt: order.updatedAt,
+      $and: [ownerFilter]
+    }, {
+      reason: paidOnline ? reason + ' (Đã thanh toán trực tuyến — chờ kế toán hoàn tiền)' : reason,
+      cancelledAt: new Date(),
+      actor: currentUser,
+      session
+    }));
+    if (!cancelled) {
+      throw new AppError('Đơn hàng vừa thay đổi. Vui lòng tải lại trước khi hủy.', 409, 'ORDER_CHANGED');
+    }
+    return cancelled;
+  }
+
+  /**
+   * Khách hàng đã đăng nhập đổi địa chỉ giao hàng khi đơn DELIVERY còn PENDING hoặc PROCESSING
+   */
+  static async updateMyShippingAddress(orderId, payload, currentUser) {
+    const ownerFilter = await OrderService.buildCustomerOwnershipFilter(currentUser.id);
+    const order = await Order.findOne({ $and: [{ _id: orderId }, ownerFilter] });
+    if (!order) {
+      throw new AppError('Không tìm thấy đơn hàng của bạn.', 404, 'ORDER_NOT_FOUND');
+    }
+
+    if (order.fulfillmentMethod === FULFILLMENT_METHODS.CLICK_COLLECT) {
+      throw new AppError('Đơn nhận tại cửa hàng (Click & Collect) không hỗ trợ đổi địa chỉ giao hàng.', 400, 'INVALID_FULFILLMENT_METHOD');
+    }
+
+    if (![ORDER_STATUS.PENDING, ORDER_STATUS.PROCESSING].includes(order.orderStatus)) {
+      throw new AppError(
+        'Chỉ có thể đổi địa chỉ giao hàng khi đơn chưa xuất kho (PENDING hoặc PROCESSING).',
+        400,
+        'CANNOT_UPDATE_SHIPPING_ADDRESS'
+      );
+    }
+
+    order.shippingAddress = {
+      fullName: payload.fullName,
+      phone: payload.phone,
+      address: payload.address,
+      lat: typeof payload.lat === 'number' ? payload.lat : null,
+      lng: typeof payload.lng === 'number' ? payload.lng : null
+    };
+    order.customerInfo = {
+      ...(order.customerInfo || {}),
+      fullName: payload.fullName,
+      phone: payload.phone,
+      address: payload.address
+    };
+
+    await order.save();
+    return order;
   }
 
   /**

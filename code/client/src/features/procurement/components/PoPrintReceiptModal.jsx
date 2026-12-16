@@ -5,6 +5,7 @@ const formatVnd = (n) => `${Number(n || 0).toLocaleString('vi-VN')} ₫`;
 const STATUS_LABEL = {
   DRAFT: 'Nháp',
   ORDERED: 'Đã đặt hàng (Chờ nhận)',
+  PARTIALLY_RECEIVED: 'Đã nhận một phần',
   RECEIVED: 'Đã nhập kho (RECEIVED)',
   CANCELLED: 'Đã hủy'
 };
@@ -20,10 +21,19 @@ export const PoPrintReceiptModal = ({ po, onClose }) => {
 
   const vendor = po.vendorId || {};
   const warehouse = po.warehouseBranchId || {};
-  const remainingDebt = Math.max(0, Number(po.totalAmount || 0) - Number(po.paidAmount || 0));
+  const receivedPoValue = Number(po.receivedTotalAmount || 0);
+  const payableAmount = ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(po.status)
+    ? receivedPoValue || Number(po.totalAmount || 0)
+    : Number(po.totalAmount || 0);
+  const remainingDebt = Math.max(0, payableAmount - Number(po.paidAmount || 0));
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm print:bg-white print:p-0 print:static">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm print:bg-white print:p-0 print:static"
+    >
       <style>{`
         @media print {
           body * { visibility: hidden !important; }
@@ -144,13 +154,13 @@ export const PoPrintReceiptModal = ({ po, onClose }) => {
                   </td>
                   <td className="border border-slate-300 px-2.5 py-2 text-center font-mono">{it.orderedQty}</td>
                   <td className="border border-slate-300 px-2.5 py-2 text-center font-mono font-bold">
-                    {po.status === 'RECEIVED' ? it.receivedQty : '--'}
+                    {Number(it.receivedQty || 0)} / {it.orderedQty}
                   </td>
                   <td className="border border-slate-300 px-2.5 py-2 text-right font-mono">{formatVnd(it.unitCost)}</td>
                   <td className="border border-slate-300 px-2.5 py-2 text-right font-mono font-bold">
                     {formatVnd(
-                      po.status === 'RECEIVED'
-                        ? it.subtotal ?? Number(it.receivedQty || 0) * Number(it.unitCost || 0)
+                      ['RECEIVED', 'PARTIALLY_RECEIVED'].includes(po.status)
+                        ? Number(it.receivedQty || 0) * Number(it.unitCost || 0)
                         : Number(it.orderedQty || 0) * Number(it.unitCost || 0)
                     )}
                   </td>
@@ -162,8 +172,8 @@ export const PoPrintReceiptModal = ({ po, onClose }) => {
           {/* Summary */}
           <div className="flex flex-col items-end space-y-1 border-t border-slate-300 pt-3">
             <div className="flex justify-between w-64">
-              <span className="text-slate-600">Tổng giá trị phiếu nhập:</span>
-              <span className="font-mono font-black text-sm">{formatVnd(po.totalAmount)}</span>
+              <span className="text-slate-600">{['RECEIVED', 'PARTIALLY_RECEIVED'].includes(po.status) ? 'Giá trị hàng đã nhận:' : 'Giá trị phiếu nhập:'}</span>
+              <span className="font-mono font-black text-sm">{formatVnd(payableAmount)}</span>
             </div>
             <div className="flex justify-between w-64">
               <span className="text-slate-600">Đã thanh toán:</span>

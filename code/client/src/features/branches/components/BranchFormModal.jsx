@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { X, Store, Navigation, Check, QrCode } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { X, Store, Navigation, Check, QrCode, TrendingUp, MapPin, Loader2 } from 'lucide-react';
+import { branchService } from '../services/branchService.js';
 
 const VIETQR_BANK_PRESETS = [
   { bin: '970422', name: 'MB Bank (MB)' },
@@ -57,6 +58,67 @@ export const BranchFormModal = ({
   const [accountName, setAccountName] = useState(() => branch?.bankInfo?.accountName || '');
   const [errorMsg, setErrorMsg] = useState('');
   const [saving, setSaving] = useState(false);
+  const [benchmark, setBenchmark] = useState(null);
+  const [benchmarkLoading, setBenchmarkLoading] = useState(() => Boolean(isOpen && branch?._id));
+  const [geocoding, setGeocoding] = useState(false);
+  const [mapsUrlInput, setMapsUrlInput] = useState('');
+
+  useEffect(() => {
+    let ignore = false;
+    if (!isOpen || !branch?._id) return undefined;
+    branchService
+      .getBranchRevenueBenchmark(branch._id)
+      .then((res) => {
+        if (!ignore) setBenchmark(res);
+      })
+      .catch(() => {
+        if (!ignore) setBenchmark(null);
+      })
+      .finally(() => {
+        if (!ignore) setBenchmarkLoading(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [isOpen, branch?._id]);
+
+  const handleGeocodeAddress = async () => {
+    if (!address.trim()) {
+      setErrorMsg('Vui lòng nhập địa chỉ chi nhánh trước khi tự động lấy tọa độ.');
+      return;
+    }
+    setErrorMsg('');
+    setGeocoding(true);
+    try {
+      const q = encodeURIComponent(address.trim());
+      const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${q}`);
+      const data = await resp.json();
+      if (Array.isArray(data) && data.length > 0) {
+        setLatitude(String(Number(data[0].lat).toFixed(6)));
+        setLongitude(String(Number(data[0].lon).toFixed(6)));
+      } else {
+        setErrorMsg('Không tìm thấy tọa độ tự động cho địa chỉ này. Hãy thử dán link Google Maps.');
+      }
+    } catch {
+      setErrorMsg('Không thể kết nối dịch vụ định vị. Bạn có thể dán link Google Maps để tách tọa độ.');
+    } finally {
+      setGeocoding(false);
+    }
+  };
+
+  const handleParseMapsUrl = (rawUrl) => {
+    setMapsUrlInput(rawUrl);
+    if (!rawUrl) return;
+    const atMatch = rawUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const qMatch = rawUrl.match(/[?&](?:q|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/);
+    const embedMatch = rawUrl.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
+    const found = atMatch || qMatch || embedMatch;
+    if (found) {
+      setLatitude(String(Number(found[1]).toFixed(6)));
+      setLongitude(String(Number(found[2]).toFixed(6)));
+      setErrorMsg('');
+    }
+  };
 
   if (!isOpen) return null;
 
@@ -123,8 +185,13 @@ export const BranchFormModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col text-slate-100">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+    >
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[90vh] shadow-2xl overflow-hidden flex flex-col text-slate-100">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
           <div className="flex items-center gap-2">
@@ -145,7 +212,7 @@ export const BranchFormModal = ({
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
+        <form onSubmit={handleSubmit} className="p-5 space-y-3.5 overflow-y-auto flex-1">
           {errorMsg && (
             <div className="p-2.5 bg-rose-950/80 border border-rose-500/40 rounded-xl text-rose-300 text-xs">
               {errorMsg}
@@ -229,8 +296,8 @@ export const BranchFormModal = ({
             </div>
           </div>
 
-          <div>
-            <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-semibold text-slate-300 block">
               Chỉ tiêu doanh thu tháng (Monthly Target - VND):
             </label>
             <input
@@ -242,14 +309,67 @@ export const BranchFormModal = ({
               placeholder="500000000"
               className="w-full px-3 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-mono text-emerald-400 focus:outline-none focus:border-blue-500"
             />
+            {branch?._id && (
+              <div className="p-2.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px] space-y-1.5">
+                <div className="flex items-center justify-between text-slate-400">
+                  <span className="flex items-center gap-1 font-semibold text-blue-300">
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    Cơ sở doanh thu thực tế:
+                  </span>
+                  {benchmarkLoading && <span className="text-[10px] text-slate-500">Đang tính...</span>}
+                </div>
+                {benchmark && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300">
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span>
+                        Tháng này: <strong className="text-emerald-400">{benchmark.currentMonthRevenue.toLocaleString('vi-VN')}đ</strong>
+                      </span>
+                      <span>
+                        Tháng trước: <strong className="text-slate-100">{benchmark.lastMonthRevenue.toLocaleString('vi-VN')}đ</strong>
+                      </span>
+                      <span>
+                        TB 3 tháng: <strong className="text-slate-100">{benchmark.avg3MonthsRevenue.toLocaleString('vi-VN')}đ</strong>
+                      </span>
+                    </div>
+                    {benchmark.suggestedTarget10Pct > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMonthlyRevenueTarget(String(benchmark.suggestedTarget10Pct))}
+                        className="px-2 py-0.5 rounded bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 font-bold cursor-pointer"
+                      >
+                        Gợi ý +10%: {benchmark.suggestedTarget10Pct.toLocaleString('vi-VN')}đ
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* GPS Coordinates GeoJSON */}
-          <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-2">
-            <span className="text-[11px] font-bold text-cyan-400 flex items-center gap-1">
-              <Navigation className="w-3.5 h-3.5" />
-              Tọa độ địa lý GPS (GeoJSON 2dsphere tìm cửa hàng gần nhất):
-            </span>
+          <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-cyan-400 flex items-center gap-1">
+                <Navigation className="w-3.5 h-3.5" />
+                Tọa độ địa lý GPS (GeoJSON 2dsphere):
+              </span>
+              <button
+                type="button"
+                onClick={handleGeocodeAddress}
+                disabled={geocoding}
+                className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                {geocoding ? <Loader2 className="w-3 h-3 animate-spin" /> : <MapPin className="w-3 h-3" />}
+                <span>{geocoding ? 'Đang định vị...' : 'Lấy tọa độ từ địa chỉ'}</span>
+              </button>
+            </div>
+            <input
+              type="text"
+              value={mapsUrlInput}
+              onChange={(e) => handleParseMapsUrl(e.target.value)}
+              placeholder="Hoặc dán link Google Maps (VD: https://maps.google.com/.../@10.7725,106.6917,17z)"
+              className="w-full px-2.5 py-1 bg-slate-900 border border-slate-700/80 rounded text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+            />
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[10px] text-slate-400 block mb-0.5">

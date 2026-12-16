@@ -13,7 +13,8 @@ import {
   ShoppingBag,
   ShieldCheck,
   User,
-  Star
+  Star,
+  RotateCcw
 } from 'lucide-react';
 import { orderService } from '../../features/orders/services/orderService.js';
 import { reviewService } from '../../features/reviews/services/reviewService.js';
@@ -71,17 +72,23 @@ export const OrdersPage = () => {
     { id: 'PENDING', label: 'Chờ thanh toán' },
     { id: 'PROCESSING', label: 'Đang xử lý / Vận chuyển' },
     { id: 'COMPLETED', label: 'Đã hoàn tất' },
+    { id: 'RETURNED', label: 'Đổi trả / Hoàn tiền' },
     { id: 'CANCELLED', label: 'Đã hủy' }
   ];
 
   const filteredOrders = orders.filter((order) => {
     if (activeTab === 'ALL') return true;
     if (activeTab === 'PROCESSING') {
-      return (
-        order.orderStatus === 'PROCESSING' ||
-        order.orderStatus === 'CONFIRMED' ||
-        order.orderStatus === 'READY_FOR_SHIPPING'
-      );
+      return [
+        'PROCESSING',
+        'CONFIRMED',
+        'READY_FOR_SHIPPING',
+        'READY_FOR_PICKUP',
+        'SHIPPING'
+      ].includes(order.orderStatus);
+    }
+    if (activeTab === 'RETURNED') {
+      return ['RETURNED', 'PARTIALLY_RETURNED'].includes(order.orderStatus);
     }
     return order.orderStatus === activeTab;
   });
@@ -124,11 +131,33 @@ export const OrdersPage = () => {
             Đã hoàn tất
           </span>
         );
+      case 'READY_FOR_PICKUP':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-purple-100 text-purple-800">
+            <Store className="w-3.5 h-3.5 text-purple-600" />
+            Sẵn sàng nhận tại quầy
+          </span>
+        );
+      case 'SHIPPING':
       case 'READY_FOR_SHIPPING':
         return (
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800">
             <Truck className="w-3.5 h-3.5 text-indigo-600" />
             Đang vận chuyển
+          </span>
+        );
+      case 'PARTIALLY_RETURNED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-800">
+            <RotateCcw className="w-3.5 h-3.5 text-orange-600" />
+            Hoàn trả một phần
+          </span>
+        );
+      case 'RETURNED':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
+            <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+            Đã hoàn trả
           </span>
         );
       case 'CONFIRMED':

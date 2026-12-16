@@ -37,4 +37,14 @@ export class ReviewController {
       meta: result.pagination
     });
   });
+
+  static getProductReviews = catchAsync(async (req, res) => {
+    const result = await ReviewService.getProductReviews(req.params.productId);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Lấy đánh giá sản phẩm thành công',
+      data: result
+    });
+  });
 }

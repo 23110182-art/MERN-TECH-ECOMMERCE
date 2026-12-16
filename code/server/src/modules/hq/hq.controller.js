@@ -6,7 +6,7 @@ import { sendSuccess } from '../../utils/response.js';
 
 export class HqController {
   static getCommandCenter = catchAsync(async (req, res) => {
-    const data = await HqCommandService.getCommandCenter();
+    const data = await HqCommandService.getCommandCenter(req.query);
 
     return sendSuccess(res, {
       statusCode: 200,
@@ -51,6 +51,15 @@ export class HqController {
     });
   });
 
+  static executeBatchReplenishment = catchAsync(async (req, res) => {
+    const transfer = await SupplyChainService.executeBatchReplenishment(req.body, req.user);
+    return sendSuccess(res, {
+      statusCode: 201,
+      message: 'Đã tạo phiếu điều chuyển gộp Multi-SKU từ Kho Tổng HQ',
+      data: { transfer }
+    });
+  });
+
   static getDeadStockSuggestions = catchAsync(async (req, res) => {
     const data = await SupplyChainService.getDeadStockBalancingSuggestions(req.query.agedDays);
     return sendSuccess(res, {
@@ -70,8 +79,8 @@ export class HqController {
   });
 
   static getDemandForecast = catchAsync(async (req, res) => {
-    const { daysWindow, targetCoverDays } = req.query;
-    const data = await HqBiService.getDemandForecast({ daysWindow, targetCoverDays });
+    const { daysWindow, targetCoverDays, leadTimeDays, safetyDays } = req.query;
+    const data = await HqBiService.getDemandForecast({ daysWindow, targetCoverDays, leadTimeDays, safetyDays });
     return sendSuccess(res, {
       statusCode: 200,
       message: 'Lấy báo cáo dự báo nhu cầu nhập hàng thành công',

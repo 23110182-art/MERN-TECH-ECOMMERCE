@@ -5,7 +5,7 @@ export const BranchStockKpiCards = ({ items = [] }) => {
   const totalSku = safeItems.length;
   const totalAvailable = safeItems.reduce((sum, it) => sum + (it?.quantityAvailable || 0), 0);
   const lowStockCount = safeItems.filter(
-    (it) => (it?.quantityAvailable || 0) > 0 && (it?.quantityAvailable || 0) <= (it?.lowStockThreshold || 5)
+    (it) => (it?.quantityAvailable || 0) > 0 && (it?.quantityAvailable || 0) <= (it?.lowStockThreshold || 3)
   ).length;
   const outOfStockCount = safeItems.filter((it) => (it?.quantityAvailable || 0) <= 0).length;
 

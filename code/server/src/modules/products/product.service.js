@@ -172,13 +172,14 @@ export class ProductService {
 
     const pageNum = Math.max(1, Number(page));
     const limitNum = Math.max(1, Number(limit));
+    const isSuperAdmin = currentUser?.role === 'SUPER_ADMIN';
     const filterConditions = {};
-    if (includeInactive !== 'true' && includeInactive !== true) {
-      if (queryParams.isActive === 'false' || queryParams.isActive === false) {
-        filterConditions.isActive = false;
-      } else {
-        filterConditions.isActive = true;
-      }
+    if (isSuperAdmin && (includeInactive === 'true' || includeInactive === true)) {
+      // Allow SUPER_ADMIN to view both active and hidden products
+    } else if (isSuperAdmin && (queryParams.isActive === 'false' || queryParams.isActive === false)) {
+      filterConditions.isActive = false;
+    } else {
+      filterConditions.isActive = true;
     }
 
     let targetCategory = null;

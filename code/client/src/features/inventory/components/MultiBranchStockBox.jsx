@@ -44,25 +44,29 @@ export const MultiBranchStockBox = ({
       try {
         const data = await inventoryService.getBranchesWithSkuStock(skuId || 'default-sku');
         if (!isMounted) return;
-        let list = Array.isArray(data) ? data : [];
+        let list = (Array.isArray(data) ? data : []).filter(
+          (b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ'
+        );
 
         // If no stock record exists for this SKU (e.g. newly created product),
         // fallback to loading all active showroom branches with 0 stock so the user
         // can still view showroom addresses, distances, and map navigation.
         if (list.length === 0) {
           const allBranches = await branchService.getBranches();
-          list = (allBranches || []).map((b) => ({
-            branchId: b._id,
-            branchName: b.name || b.branchName,
-            address: b.address,
-            phone: b.phone,
-            location: b.location,
-            quantity: 0,
-            status: 'OUT_OF_STOCK',
-            statusLabel: 'Hết hàng tại showroom này',
-            badgeVariant: 'danger',
-            isHeadquarter: b.isHeadquarter
-          }));
+          list = (allBranches || [])
+            .filter((b) => !b.isHeadquarter && b.branchCode !== 'BR-HQ' && b.isActive !== false)
+            .map((b) => ({
+              branchId: b._id,
+              branchName: b.name || b.branchName,
+              address: b.address,
+              phone: b.phone,
+              location: b.location,
+              quantity: 0,
+              status: 'OUT_OF_STOCK',
+              statusLabel: 'Hết hàng tại showroom này',
+              badgeVariant: 'danger',
+              isHeadquarter: b.isHeadquarter
+            }));
         }
 
         setStockList(list);

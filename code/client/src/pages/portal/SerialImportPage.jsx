@@ -60,11 +60,28 @@ export const SerialImportPage = () => {
   // Load branches & products on mount
   useEffect(() => {
     let ignore = false;
+    const loadCatalog = async () => {
+      const firstPage = await productService.getProducts({ page: 1, limit: 100 });
+      const items = [...(firstPage?.products || [])];
+      const totalPages = Math.max(1, Number(firstPage?.meta?.totalPages || 1));
+      if (totalPages > 1) {
+        const rest = await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, i) =>
+            productService.getProducts({ page: i + 2, limit: 100 })
+          )
+        );
+        rest.forEach((r) => {
+          if (Array.isArray(r?.products)) items.push(...r.products);
+        });
+      }
+      return items;
+    };
+
     Promise.all([
       branchService.getBranches(),
-      productService.getProducts({ limit: 100 }),
+      loadCatalog(),
     ])
-      .then(([branchList, productRes]) => {
+      .then(([branchList, prodList]) => {
         if (ignore) return;
         if (branchList && branchList.length > 0) {
           const sortedBranches = [...branchList].sort((a, b) => {
@@ -82,7 +99,6 @@ export const SerialImportPage = () => {
           setSelectedBranchId(initialBranchId);
         }
 
-        const prodList = productRes?.products || [];
         if (prodList.length > 0) {
           setProducts(prodList);
           const firstProd = prodList.find((p) => p.skus?.length > 0) || prodList[0];
@@ -106,14 +122,11 @@ export const SerialImportPage = () => {
     if (!skuId) return;
 
     let ignore = false;
-    apiClient
-      .get(`/serials?productSkuId=${skuId}`)
-      .then((res) => {
+    inventoryService
+      .getAllSerialNumbers({ productSkuId: skuId })
+      .then((list) => {
         if (!ignore) {
-          const list = Array.isArray(res?.data) ? res.data : res?.data?.serials || [];
-          setExistingSerials(
-            list.map((s) => String(s.serialNumber || '').toUpperCase()).filter(Boolean)
-          );
+          setExistingSerials(list);
         }
       })
       .catch(() => {
@@ -212,13 +225,13 @@ export const SerialImportPage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-blue-400 uppercase tracking-wider mb-1">
             <QrCode className="w-4 h-4" />
-            <span>Nạp Tồn Đầu Kỳ (Day-0) • Dành riêng cho Super Admin</span>
+            <span>Nhập Tồn Kho Hàng Loạt</span>
           </div>
           <h1 className="text-xl font-black text-slate-100 tracking-tight">
-            Nạp Tồn Đầu Kỳ &amp; Nhập Lô Ngoại Lệ (Excel)
+            Nhập Tồn Kho Excel
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Chỉ dùng khi khởi tạo tồn kho ban đầu hoặc xử lý ngoại lệ. Hàng nhập từ Nhà cung cấp vui lòng thực hiện qua mục <strong>Kho Tổng &amp; NCC (PO)</strong>.
+            Chỉ dùng khi khởi tạo tồn kho ban đầu hoặc nhập ngoại lệ. Hàng nhập từ nhà cung cấp vui lòng thực hiện tại mục <strong>Kho Tổng &amp; Nhà Cung Cấp</strong>.
           </p>
         </div>
 

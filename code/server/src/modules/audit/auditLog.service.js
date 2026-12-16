@@ -204,15 +204,20 @@ export class AuditLogService {
     }
 
     if (search && search.trim()) {
-      const q = escapeRegex(search.trim());
+      const q = escapeRegex(search.trim().slice(0, 100));
       filter.$or = [
         { 'actor.fullName': { $regex: q, $options: 'i' } },
         { 'actor.email': { $regex: q, $options: 'i' } },
+        { 'actor.role': { $regex: q, $options: 'i' } },
+        { 'actor.branchCode': { $regex: q, $options: 'i' } },
+        { action: { $regex: q, $options: 'i' } },
+        { 'target.model': { $regex: q, $options: 'i' } },
         { 'target.code': { $regex: q, $options: 'i' } },
         { 'target.name': { $regex: q, $options: 'i' } },
         { 'context.reason': { $regex: q, $options: 'i' } },
         { 'context.notes': { $regex: q, $options: 'i' } },
-        { 'context.ipAddress': { $regex: q, $options: 'i' } }
+        { 'context.ipAddress': { $regex: q, $options: 'i' } },
+        { 'context.userAgent': { $regex: q, $options: 'i' } }
       ];
     }
 
@@ -292,11 +297,15 @@ export class AuditLogService {
       ...(scopedBranchId ? { 'actor.branchId': scopedBranchId } : {})
     };
 
-    const [totalToday, criticalToday, stockAdjustmentsToday, shiftDiscrepanciesToday] = await Promise.all([
+    const [totalToday, criticalToday, failedToday, stockAdjustmentsToday, shiftDiscrepanciesToday] = await Promise.all([
       AuditLog.countDocuments(baseFilter),
       AuditLog.countDocuments({
         ...baseFilter,
         severity: AUDIT_SEVERITY.CRITICAL
+      }),
+      AuditLog.countDocuments({
+        ...baseFilter,
+        $or: [{ status: 'FAILURE' }, { action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED }]
       }),
       AuditLog.countDocuments({
         ...baseFilter,
@@ -312,6 +321,7 @@ export class AuditLogService {
     return {
       totalToday,
       criticalToday,
+      failedToday,
       stockAdjustmentsToday,
       shiftDiscrepanciesToday
     };

@@ -110,13 +110,13 @@ export const MyPerformancePage = () => {
         <div>
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-400 mb-1">
             <Award className="w-4 h-4" />
-            <span>Hiệu Suất Thu Ngân &amp; Tư Vấn • UC-POS-14</span>
+            <span>Hiệu Suất &amp; Hoa Hồng Cá Nhân</span>
           </div>
           <h1 className="text-xl font-black text-white tracking-tight">
-            Doanh Số &amp; Giao Dịch Cá Nhân — {authUser?.fullName || 'Nhân viên'}
+            Doanh Số &amp; Thưởng Cá Nhân — {authUser?.fullName || 'Nhân viên'}
           </h1>
           <p className="text-xs text-slate-400 mt-0.5">
-            Chỉ thống kê các đơn hàng, ca trực &amp; phiếu bảo hành do chính tài khoản của bạn lập
+            Thống kê doanh thu, đơn hàng, ca trực và phiếu bảo hành do tài khoản của bạn thực hiện
           </p>
         </div>
 
@@ -425,7 +425,7 @@ export const MyPerformancePage = () => {
                         <div className="text-[11px] font-mono text-slate-500">{ord.customerInfo?.phone || '---'}</div>
                       </td>
                       <td className="py-3 px-4 text-slate-200 max-w-xs truncate">
-                        {firstItem}{extraItems > 0 ? ` (+${extraItems} SP)` : ''}
+                        {firstItem}{extraItems > 0 ? ` (+${extraItems} sản phẩm)` : ''}
                       </td>
                       <td className="py-3 px-4">
                         <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px] font-mono">

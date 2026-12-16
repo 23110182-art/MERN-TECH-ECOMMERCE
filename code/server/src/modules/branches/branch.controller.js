@@ -50,6 +50,16 @@ export class BranchController {
     });
   });
 
+  static getBranchRevenueBenchmark = catchAsync(async (req, res) => {
+    const benchmark = await BranchService.getBranchRevenueBenchmark(req.params.id);
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: 'Lấy cơ sở doanh thu chi nhánh thành công',
+      data: benchmark
+    });
+  });
+
   static updateBranch = catchAsync(async (req, res) => {
     const branch = await BranchService.updateBranch(req.params.id, req.body, req.user);
 

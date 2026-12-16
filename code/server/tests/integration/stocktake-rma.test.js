@@ -250,5 +250,152 @@ describe('Branch Manager Wave 3: Stocktake, Pull Transfer Request & RMA Outbound
 
     const snDef = await Serial.findOne({ serialNumber: 'SN-Q1-DEFECT-01' }).lean();
     expect(snDef.status).toBe(SERIAL_STATUS.WARRANTY);
+
+    // Hoàn tất RMA: Hãng sửa xong trả lại kho bán (IN_STOCK + cộng BranchInventory)
+    const rmaId = rmaRes.body.data.rmaOutbound._id;
+    const completeRes = await request(app)
+      .patch(`/api/v1/inventory/rma-outbound/${rmaId}/complete`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({
+        resolutionType: 'RETURNED_TO_STOCK',
+        resolutionNote: 'Hãng đã thay màn hình mới, nhập lại kho bán Q1'
+      });
+
+    expect(completeRes.status).toBe(200);
+    expect(completeRes.body.data.rmaOutbound.status).toBe('COMPLETED');
+
+    const snRestored = await Serial.findOne({ serialNumber: 'SN-Q1-DEFECT-01' }).lean();
+    expect(snRestored.status).toBe(SERIAL_STATUS.IN_STOCK);
+
+    const invQ1 = await BranchInventory.findOne({ branchId: branchQ1._id, productSkuId: testSkuId }).lean();
+    expect(invQ1.quantity).toBe(3);
+
+    const dupComplete = await request(app)
+      .patch(`/api/v1/inventory/rma-outbound/${rmaId}/complete`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({ resolutionType: 'REPLACED_OR_CREDITED', resolutionNote: 'Thử lại' });
+    expect(dupComplete.status).toBe(400);
+  });
+
+  it('UC-BM-05 (Extended): Snapshot & kiểm đếm cả Hàng không Serial + bỏ tích removeSerials', async () => {
+    const accProduct = await Product.create({
+      name: 'Chuột Logitech W3 Test',
+      slug: 'chuot-logitech-w3-test',
+      brand: 'Logitech',
+      categoryId: testProduct.categoryId,
+      basePrice: 900000,
+      isSerialManaged: false,
+      skus: [{ sku: 'G502-W3-BLK', price: 900000, variantName: 'Đen' }]
+    });
+    const accSkuId = accProduct.skus[0]._id;
+
+    await BranchInventory.create({
+      branchId: branchQ1._id,
+      productId: accProduct._id,
+      productSkuId: accSkuId,
+      quantity: 5
+    });
+
+    const createRes = await request(app)
+      .post('/api/v1/inventory/stocktakes')
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({ note: 'Kiểm kho tổng hợp Serial + Phụ kiện' });
+
+    expect(createRes.status).toBe(201);
+    const stk = createRes.body.data.stocktake;
+    expect(stk.missingSerials.length).toBe(2);
+    expect(stk.quantityItems.length).toBe(1);
+    expect(stk.quantityItems[0].expectedQuantity).toBe(5);
+
+    // Quét 1 serial rồi bỏ tích lại + nhập thực đếm phụ kiện thiếu 1 (4/5)
+    const scanAdd = await request(app)
+      .post(`/api/v1/inventory/stocktakes/${stk._id}/scan`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({ serialNumbers: ['SN-Q1-STOCK-01'] });
+    expect(scanAdd.status).toBe(200);
+    expect(scanAdd.body.data.stocktake.summary.matchedCount).toBe(1);
+
+    const scanRemoveAndQty = await request(app)
+      .post(`/api/v1/inventory/stocktakes/${stk._id}/scan`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({
+        removeSerials: ['SN-Q1-STOCK-01'],
+        quantityCounts: [{ productSkuId: accSkuId.toString(), countedQuantity: 4 }]
+      });
+    expect(scanRemoveAndQty.status).toBe(200);
+    const updated = scanRemoveAndQty.body.data.stocktake;
+    expect(updated.summary.matchedCount).toBe(0);
+    expect(updated.quantityItems[0].countedQuantity).toBe(4);
+    expect(updated.quantityItems[0].variance).toBe(-1);
+    expect(updated.summary.quantityDiscrepancyCount).toBe(1);
+
+    const completeRes = await request(app)
+      .patch(`/api/v1/inventory/stocktakes/${stk._id}/complete`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({ note: 'Chốt biên bản có lệch 1 chuột' });
+    expect(completeRes.status).toBe(200);
+    expect(completeRes.body.data.stocktake.status).toBe('COMPLETED');
+    expect(completeRes.body.data.stocktake.summary.quantityCountedTotal).toBe(4);
+  });
+
+  it('UC-BM-06 (Cancel Pull Request): Chi nhánh yêu cầu tự hủy khi PENDING, chặn hủy lại', async () => {
+    const reqRes = await request(app)
+      .post('/api/v1/inventory/transfer-requests')
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({
+        sourceBranchId: branchHQ._id.toString(),
+        items: [{ productId: testProduct._id.toString(), productSkuId: testSkuId.toString(), quantity: 1 }],
+        reason: 'Xin nhầm SKU'
+      });
+    expect(reqRes.status).toBe(201);
+    const reqId = reqRes.body.data.request._id;
+
+    const cancelRes = await request(app)
+      .patch(`/api/v1/inventory/transfer-requests/${reqId}/cancel`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({ reviewNote: 'Tạo nhầm nên hủy' });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.data.request.status).toBe(TRANSFER_REQUEST_STATUS.CANCELLED);
+
+    const dupCancel = await request(app)
+      .patch(`/api/v1/inventory/transfer-requests/${reqId}/cancel`)
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({});
+    expect(dupCancel.status).toBe(400);
+  });
+
+  it('UC-BM-06 (Mark Defective): Quản lý chủ động báo hỏng máy IN_STOCK -> DEFECTIVE & trừ tồn kho, chặn STAFF (403)', async () => {
+    const staffDenied = await request(app)
+      .post('/api/v1/inventory/rma-outbound/mark-defective')
+      .set('Authorization', `Bearer ${staffQ1Token}`)
+      .send({
+        serialNumber: 'SN-Q1-STOCK-01',
+        defectType: 'Lỗi kỹ thuật',
+        reason: 'Thu ngân thử báo hỏng'
+      });
+    expect(staffDenied.status).toBe(403);
+
+    const markRes = await request(app)
+      .post('/api/v1/inventory/rma-outbound/mark-defective')
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({
+        serialNumber: 'SN-Q1-STOCK-01',
+        defectType: 'Rơi vỡ / Móp méo trưng bày',
+        reason: 'Máy trưng bày bị rơi móp góc'
+      });
+    expect(markRes.status).toBe(200);
+    expect(markRes.body.data.serial.status).toBe(SERIAL_STATUS.DEFECTIVE);
+
+    const invQ1 = await BranchInventory.findOne({ branchId: branchQ1._id, productSkuId: testSkuId }).lean();
+    expect(invQ1.quantity).toBe(1);
+
+    const dupMark = await request(app)
+      .post('/api/v1/inventory/rma-outbound/mark-defective')
+      .set('Authorization', `Bearer ${managerQ1Token}`)
+      .send({
+        serialNumber: 'SN-Q1-STOCK-01',
+        reason: 'Báo lại'
+      });
+    expect(dupMark.status).toBe(400);
   });
 });

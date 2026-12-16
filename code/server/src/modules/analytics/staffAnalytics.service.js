@@ -3,10 +3,11 @@ import { Order, ORDER_STATUS, ORDER_TYPES } from '../orders/order.model.js';
 import { PosShift } from '../shifts/posShift.model.js';
 import { WarrantyTicket } from '../warranty/warranty.model.js';
 import { OrderReview } from '../reviews/orderReview.model.js';
+import { ApprovalRequest } from '../approvals/approval.model.js';
 import { User, USER_ROLES } from '../users/user.model.js';
 import { AppError } from '../../utils/appError.js';
 
-const VALID_RANGES = new Set(['today', '7d', '30d', 'month', 'quarter']);
+const VALID_RANGES = new Set(['today', '7d', '30d', 'month', 'quarter', 'custom']);
 
 export class StaffAnalyticsService {
   /**
@@ -56,6 +57,19 @@ export class StaffAnalyticsService {
         range: normalized,
         startDate: new Date(`${year}-${pad(startMonth)}-01T00:00:00.000+07:00`),
         endDate: new Date(`${year}-${pad(endMonth)}-${pad(lastDay)}T23:59:59.999+07:00`)
+      };
+    }
+
+    if (normalized === 'custom') {
+      const start = query.startDate ? new Date(query.startDate) : new Date(todayStart.getTime() - 6 * 86400000);
+      let end = query.endDate ? new Date(query.endDate) : new Date();
+      if (query.endDate && !String(query.endDate).includes('T') && !Number.isNaN(end.getTime())) {
+        end.setHours(23, 59, 59, 999);
+      }
+      return {
+        range: normalized,
+        startDate: Number.isNaN(start.getTime()) ? new Date(todayStart.getTime() - 6 * 86400000) : start,
+        endDate: Number.isNaN(end.getTime()) ? new Date() : end
       };
     }
 
@@ -305,8 +319,8 @@ export class StaffAnalyticsService {
   /**
    * Bảng xếp hạng KPI hiệu suất nhân sự theo chi nhánh (UC-BM-02)
    */
-  static async getBranchStaffKpi(targetBranchId = null, rawRange = '7d') {
-    const { range, startDate, endDate } = this.resolveDateRange(rawRange);
+  static async getBranchStaffKpi(targetBranchId = null, rawRange = '7d', query = {}) {
+    const { range, startDate, endDate } = this.resolveDateRange(rawRange, query);
 
     const staffFilter = {
       role: { $in: [USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER] }
@@ -506,6 +520,10 @@ export class StaffAnalyticsService {
     const totalTeamOrders = ranking.reduce((sum, r) => sum + r.completedOrders, 0);
     const totalTeamReviews = ranking.reduce((sum, r) => sum + r.totalReviewsCount, 0);
     const totalTeamFiveStarReviews = ranking.reduce((sum, r) => sum + r.fiveStarReviewsCount, 0);
+    const totalEstimatedCommission = ranking.reduce(
+      (sum, r) => sum + Math.round((Number(r.netRevenue || 0) * Number(r.commissionRate ?? 0.5)) / 100),
+      0
+    );
     const activeStaffCount = staffList.filter((s) => s.isActive).length;
 
     return {
@@ -516,11 +534,166 @@ export class StaffAnalyticsService {
         totalTeamOrders,
         totalTeamReviews,
         totalTeamFiveStarReviews,
+        totalEstimatedCommission,
         activeStaffCount,
         totalStaffCount: staffList.length,
         topPerformer: ranking[0] || null
       },
       ranking
+    };
+  }
+
+  /**
+   * Hồ sơ chi tiết hiệu suất 1 nhân viên: xu hướng 6 tháng + drill-down đơn hàng, ca trực, bảo hành, đánh giá, phê duyệt
+   */
+  static async getBranchStaffDetail(staffId, rawRange = '7d', query = {}, currentUser = null) {
+    if (!staffId || !mongoose.Types.ObjectId.isValid(staffId)) {
+      throw new AppError('Mã nhân viên không hợp lệ.', 400, 'INVALID_STAFF_ID');
+    }
+
+    const staff = await User.findById(staffId)
+      .select('fullName email phone role isActive branchId monthlyKpiTarget commissionRate')
+      .populate('branchId', 'name branchCode')
+      .lean();
+
+    if (!staff || ![USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER].includes(staff.role)) {
+      throw new AppError('Không tìm thấy nhân sự thuộc chi nhánh.', 404, 'STAFF_NOT_FOUND');
+    }
+
+    if (currentUser?.role === USER_ROLES.BRANCH_MANAGER) {
+      const managerBranchId = currentUser.branchId?._id?.toString() || currentUser.branchId?.toString();
+      const targetBranchId = staff.branchId?._id?.toString() || staff.branchId?.toString();
+      if (!managerBranchId || targetBranchId !== managerBranchId) {
+        throw new AppError('Bạn không có quyền xem chi tiết nhân sự chi nhánh khác.', 403, 'CROSS_BRANCH_FORBIDDEN');
+      }
+    }
+
+    const { range, startDate, endDate } = this.resolveDateRange(rawRange, query);
+    const staffObjectId = new mongoose.Types.ObjectId(staffId);
+
+    // Tạo danh sách 6 tháng gần nhất theo Asia/Ho_Chi_Minh
+    const nowVnStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const [curY, curM] = nowVnStr.split('-').map(Number);
+    const monthsMeta = [];
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(Date.UTC(curY, curM - 1 - i, 1));
+      const y = d.getUTCFullYear();
+      const m = d.getUTCMonth() + 1;
+      const monthKey = `${y}-${String(m).padStart(2, '0')}`;
+      monthsMeta.push({ monthKey, label: `T${m}/${String(y).slice(-2)}` });
+    }
+    const sixMonthsStart = new Date(`${monthsMeta[0].monthKey}-01T00:00:00.000+07:00`);
+
+    const [monthlyAgg, orders, shifts, warranties, reviews, approvals] = await Promise.all([
+      Order.aggregate([
+        {
+          $match: {
+            staffId: staffObjectId,
+            orderStatus: { $in: [ORDER_STATUS.COMPLETED, ORDER_STATUS.PARTIALLY_RETURNED] },
+            createdAt: { $gte: sixMonthsStart }
+          }
+        },
+        {
+          $project: {
+            monthKey: {
+              $dateToString: {
+                format: '%Y-%m',
+                date: '$createdAt',
+                timezone: 'Asia/Ho_Chi_Minh'
+              }
+            },
+            netRevenue: {
+              $max: [0, { $subtract: ['$totalAmount', { $ifNull: ['$refundedAmount', 0] }] }]
+            }
+          }
+        },
+        {
+          $group: {
+            _id: '$monthKey',
+            netRevenue: { $sum: '$netRevenue' },
+            ordersCount: { $sum: 1 }
+          }
+        }
+      ]),
+      Order.find({
+        staffId: staffObjectId,
+        createdAt: { $gte: startDate, $lte: endDate }
+      })
+        .select('orderCode orderType orderStatus paymentMethod totalAmount refundedAmount customerInfo.fullName createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean(),
+      PosShift.find({
+        cashierId: staffObjectId,
+        openedAt: { $gte: startDate, $lte: endDate }
+      })
+        .select('shiftCode status openingBalance cashSales expectedEndingBalance actualEndingBalance discrepancy discrepancyResolution.status openedAt closedAt')
+        .sort({ openedAt: -1 })
+        .limit(25)
+        .lean(),
+      WarrantyTicket.find({
+        staffId: staffObjectId,
+        createdAt: { $gte: startDate, $lte: endDate }
+      })
+        .select('ticketCode serialNumber status customerInfo.fullName issueDescription createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean(),
+      OrderReview.find({
+        staffId: staffObjectId,
+        createdAt: { $gte: startDate, $lte: endDate }
+      })
+        .select('rating comment orderCode createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean(),
+      ApprovalRequest.find({
+        'requestedBy.userId': staffObjectId,
+        createdAt: { $gte: startDate, $lte: endDate }
+      })
+        .select('requestCode type status estimatedAmount targetCode reason createdAt')
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean()
+    ]);
+
+    const monthlyMap = new Map(monthlyAgg.map((m) => [m._id, m]));
+    const history6Months = monthsMeta.map((meta, idx) => {
+      const found = monthlyMap.get(meta.monthKey) || { netRevenue: 0, ordersCount: 0 };
+      const prev = idx > 0 ? monthlyMap.get(monthsMeta[idx - 1].monthKey)?.netRevenue || 0 : 0;
+      const growthPct = prev > 0 ? Number((((found.netRevenue - prev) / prev) * 100).toFixed(1)) : null;
+      return {
+        monthKey: meta.monthKey,
+        label: meta.label,
+        netRevenue: found.netRevenue,
+        ordersCount: found.ordersCount,
+        growthPct
+      };
+    });
+
+    const prev3 = history6Months.slice(2, 5); // 3 tháng trước tháng hiện tại
+    const avg3MonthsRevenue = prev3.length
+      ? Math.round(prev3.reduce((s, x) => s + x.netRevenue, 0) / prev3.length)
+      : 0;
+    const lastMonthRevenue = history6Months[4]?.netRevenue || 0;
+    const baseForSuggestion = lastMonthRevenue > 0 ? lastMonthRevenue : avg3MonthsRevenue;
+
+    return {
+      range,
+      period: { startDate, endDate },
+      staff,
+      history6Months,
+      kpiBenchmark: {
+        lastMonthRevenue,
+        avg3MonthsRevenue,
+        suggested10Pct: Math.round(baseForSuggestion * 1.1),
+        suggested15Pct: Math.round(avg3MonthsRevenue * 1.15)
+      },
+      orders,
+      shifts,
+      warranties,
+      reviews,
+      approvals
     };
   }
 }

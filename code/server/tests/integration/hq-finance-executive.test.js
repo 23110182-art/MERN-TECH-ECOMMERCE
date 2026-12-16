@@ -9,7 +9,6 @@ import { Order, ORDER_STATUS, ORDER_TYPES, PAYMENT_METHODS, PAYMENT_STATUS } fro
 import { PosShift, SHIFT_STATUS, VOUCHER_TYPES } from '../../src/modules/shifts/posShift.model.js';
 import { APPROVAL_LEVELS, APPROVAL_TYPES, APPROVAL_STATUS } from '../../src/modules/approvals/approval.model.js';
 import { EXPENSE_CATEGORIES, EXPENSE_STATUS } from '../../src/modules/finance/branchExpense.model.js';
-import { COMMISSION_RULE_TYPES } from '../../src/modules/finance/commissionRule.model.js';
 import { AuditLog, AUDIT_ACTIONS } from '../../src/modules/audit/auditLog.model.js';
 
 setupTestDB();
@@ -79,6 +78,7 @@ describe('HQ Chain Director Wave 4: Consolidated P&L, OPEX, Executive Approvals 
       passwordHash: 'Pass@123',
       role: USER_ROLES.STAFF,
       branchId: branchQ1._id,
+      commissionRate: 1,
       isActive: true
     });
 
@@ -143,19 +143,7 @@ describe('HQ Chain Director Wave 4: Consolidated P&L, OPEX, Executive Approvals 
     expect(adminApprove.body.data.request.status).toBe(APPROVAL_STATUS.APPROVED);
     expect(adminApprove.body.data.request.executionResult.status).toBe(EXPENSE_STATUS.APPROVED);
 
-    // 4. Tạo quy tắc hoa hồng 200.000 ₫ / máy cho danh mục Điện thoại W4
-    const ruleRes = await request(app)
-      .post('/api/v1/hq/finance/commissions/rules')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        name: 'Hoa hồng bán Smartphone',
-        categoryId: category._id.toString(),
-        ruleType: COMMISSION_RULE_TYPES.FIXED_PER_UNIT,
-        value: 200000
-      });
-    expect(ruleRes.status).toBe(201);
-
-    // 5. Tạo 1 đơn hàng COMPLETED (32.000.000 doanh thu, 27.000.000 giá vốn -> GP 5.000.000) + 1 phiếu chi quầy 500.000
+    // 4. Tạo 1 đơn hàng COMPLETED (32.000.000 doanh thu, 27.000.000 giá vốn -> GP 5.000.000) + 1 phiếu chi quầy 500.000
     await Order.create({
       orderCode: 'ORD-W4-PNL-01',
       orderType: ORDER_TYPES.POS_STORE,
@@ -208,22 +196,15 @@ describe('HQ Chain Director Wave 4: Consolidated P&L, OPEX, Executive Approvals 
     expect(totals.cogs).toBe(27000000);
     expect(totals.grossProfit).toBe(5000000);
     expect(totals.totalOpex).toBe(15500000); // 15tr mặt bằng + 500k phiếu chi quầy
-    expect(totals.estimatedCommission).toBe(200000);
-    expect(totals.netProfit).toBe(-10700000);
+    expect(totals.estimatedCommission).toBe(320000); // 1% của 32.000.000
+    expect(totals.netProfit).toBe(-10820000);
     expect(paymentBreakdown.VNPAY).toBe(32000000);
     expect(branchPnl[0].branchCode).toBe('BR-Q1-W4');
 
-    const commRes = await request(app)
-      .get('/api/v1/hq/finance/commissions/report')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(commRes.status).toBe(200);
-    expect(commRes.body.data.totalCommission).toBe(200000);
-    expect(commRes.body.data.staffCommissions[0].commissionAmount).toBe(200000);
-
     await new Promise((r) => setTimeout(r, 50));
     const logs = await AuditLog.find({
-      action: { $in: [AUDIT_ACTIONS.EXPENSE_CREATE, AUDIT_ACTIONS.COMMISSION_RULE_CHANGE, AUDIT_ACTIONS.APPROVAL_REQUEST_APPROVE] }
+      action: { $in: [AUDIT_ACTIONS.EXPENSE_CREATE, AUDIT_ACTIONS.APPROVAL_REQUEST_APPROVE] }
     }).lean();
-    expect(logs.length).toBeGreaterThanOrEqual(3);
+    expect(logs.length).toBeGreaterThanOrEqual(2);
   });
 });

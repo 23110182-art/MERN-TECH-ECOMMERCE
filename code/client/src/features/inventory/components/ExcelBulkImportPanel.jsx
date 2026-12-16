@@ -79,13 +79,11 @@ export const ExcelBulkImportPanel = ({
         }
       }
 
-      // Fetch existing serials in DB to catch duplicates early
+      // Fetch all existing serials in DB to catch duplicates early
       let existingSerialSet = new Set();
       try {
-        const allDbSerials = await inventoryService.getSerials({});
-        existingSerialSet = new Set(
-          (allDbSerials || []).map((s) => String(s.serialNumber || '').trim().toUpperCase()).filter(Boolean)
-        );
+        const allDbSerials = await inventoryService.getAllSerialNumbers({});
+        existingSerialSet = new Set(allDbSerials || []);
       } catch {
         // Backend will also enforce duplicate check All-or-Nothing
       }

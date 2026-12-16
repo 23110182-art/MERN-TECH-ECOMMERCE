@@ -3,9 +3,13 @@ import { InventoryController } from './inventory.controller.js';
 import { InventoryControlController } from './inventoryControl.controller.js';
 import {
   adjustStockSchema,
+  updateShelfLocationSchema,
   bulkImportSchema,
   createTransferSchema,
-  receiveTransferSchema
+  dispatchTransferSchema,
+  receiveTransferSchema,
+  cancelTransferSchema,
+  resolveTransferDiscrepancySchema
 } from './inventory.dto.js';
 import {
   createStocktakeSchema,
@@ -13,7 +17,9 @@ import {
   completeStocktakeSchema,
   createTransferRequestSchema,
   reviewTransferRequestSchema,
-  createRmaOutboundSchema
+  createRmaOutboundSchema,
+  completeRmaOutboundSchema,
+  markSerialDefectiveSchema
 } from './inventoryControl.dto.js';
 import { validateDto } from '../../middlewares/validate.middleware.js';
 import { protect } from '../../middlewares/auth.middleware.js';
@@ -43,6 +49,15 @@ router.post(
   InventoryController.adjustStock
 );
 
+// Protected: Update shelf location for a SKU in branch inventory
+router.patch(
+  '/shelf-location',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(updateShelfLocationSchema),
+  InventoryController.updateShelfLocation
+);
+
 // Protected: Bulk import mixed products (Serial + Quantity)
 router.post(
   '/bulk-import',
@@ -69,11 +84,35 @@ router.get(
 );
 
 router.patch(
+  '/transfers/:id/dispatch',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(dispatchTransferSchema),
+  InventoryController.dispatchTransfer
+);
+
+router.patch(
   '/transfers/:id/receive',
   protect,
   authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER, USER_ROLES.STAFF),
   validateDto(receiveTransferSchema),
   InventoryController.receiveTransfer
+);
+
+router.patch(
+  '/transfers/:id/cancel',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(cancelTransferSchema),
+  InventoryController.cancelTransfer
+);
+
+router.patch(
+  '/transfers/:id/resolve-discrepancy',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(resolveTransferDiscrepancySchema),
+  InventoryController.resolveTransferDiscrepancy
 );
 
 // ==========================================
@@ -151,9 +190,25 @@ router.patch(
   InventoryControlController.rejectTransferRequest
 );
 
+router.patch(
+  '/transfer-requests/:id/cancel',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(reviewTransferRequestSchema),
+  InventoryControlController.cancelTransferRequest
+);
+
 // ==========================================
 // Quản lý & Xuất gom lô hàng lỗi RMA (UC-BM-06)
 // ==========================================
+router.post(
+  '/rma-outbound/mark-defective',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(markSerialDefectiveSchema),
+  InventoryControlController.markSerialDefective
+);
+
 router.get(
   '/rma-outbound/defective-serials',
   protect,
@@ -175,6 +230,14 @@ router.post(
   authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
   validateDto(createRmaOutboundSchema),
   InventoryControlController.createRmaOutbound
+);
+
+router.patch(
+  '/rma-outbound/:id/complete',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  validateDto(completeRmaOutboundSchema),
+  InventoryControlController.completeRmaOutbound
 );
 
 export default router;

@@ -182,7 +182,7 @@ describe('HQ Chain Director Wave 3: Min/Max Auto-Replenishment & Dead Stock Reba
     expect(sug.recommendedQty).toBe(5);
     expect(sug.canFulfillFromHq).toBe(true);
 
-    // 1-Click Xuất điều chuyển 5 máy từ HQ -> Branch A
+    // 1-Click Tạo phiếu chờ soạn & quét xuất 5 máy từ HQ -> Branch A
     const execRes = await request(app)
       .post('/api/v1/hq/supply-chain/replenish')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -193,8 +193,37 @@ describe('HQ Chain Director Wave 3: Min/Max Auto-Replenishment & Dead Stock Reba
         quantity: 5
       });
     expect(execRes.status).toBe(201);
-    expect(execRes.body.data.transfer.status).toBe(TRANSFER_STATUS.IN_TRANSIT);
-    expect(execRes.body.data.transfer.items[0].serialNumbers).toHaveLength(5);
+    expect(execRes.body.data.transfer.status).toBe(TRANSFER_STATUS.PENDING_PICK);
+    expect(execRes.body.data.transfer.items[0].serialNumbers).toHaveLength(0);
+
+    // Chưa trừ tồn kho HQ khi đang PENDING_PICK
+    const hqBeforeDispatch = await BranchInventory.findOne({ branchId: hqBranch._id, productSkuId: skuId }).lean();
+    expect(hqBeforeDispatch.quantity).toBe(5);
+
+    // Kho nguồn (HQ) quét mã serial thực tế để xuất kho -> IN_TRANSIT
+    const hqSerials = await Serial.find({
+      branchId: hqBranch._id,
+      productSkuId: skuId,
+      status: SERIAL_STATUS.IN_STOCK
+    })
+      .select('serialNumber')
+      .lean();
+    expect(hqSerials).toHaveLength(5);
+
+    const dispatchRes = await request(app)
+      .patch(`/api/v1/inventory/transfers/${execRes.body.data.transfer._id}/dispatch`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        items: [
+          {
+            productSkuId: skuId.toString(),
+            serialNumbers: hqSerials.map((s) => s.serialNumber)
+          }
+        ]
+      });
+    expect(dispatchRes.status).toBe(200);
+    expect(dispatchRes.body.data.transfer.status).toBe(TRANSFER_STATUS.IN_TRANSIT);
+    expect(dispatchRes.body.data.transfer.items[0].serialNumbers).toHaveLength(5);
 
     const hqAfter = await BranchInventory.findOne({ branchId: hqBranch._id, productSkuId: skuId }).lean();
     expect(hqAfter.quantity).toBe(0);
@@ -246,7 +275,7 @@ describe('HQ Chain Director Wave 3: Min/Max Auto-Replenishment & Dead Stock Reba
     expect(pair.agedCount).toBe(2);
     expect(pair.recommendedQty).toBe(2);
 
-    // Thực thi luân chuyển chéo A -> B
+    // Thực thi luân chuyển chéo A -> B (tạo PENDING_PICK trước, sau đó quét xuất)
     const rebalanceRes = await request(app)
       .post('/api/v1/hq/supply-chain/rebalance')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -258,7 +287,24 @@ describe('HQ Chain Director Wave 3: Min/Max Auto-Replenishment & Dead Stock Reba
         quantity: 2
       });
     expect(rebalanceRes.status).toBe(201);
-    expect(rebalanceRes.body.data.transfer.status).toBe(TRANSFER_STATUS.IN_TRANSIT);
+    expect(rebalanceRes.body.data.transfer.status).toBe(TRANSFER_STATUS.PENDING_PICK);
+
+    const aInvBeforeDispatch = await BranchInventory.findOne({ branchId: branchA._id, productSkuId: skuId }).lean();
+    expect(aInvBeforeDispatch.quantity).toBe(2);
+
+    const dispatchRes = await request(app)
+      .patch(`/api/v1/inventory/transfers/${rebalanceRes.body.data.transfer._id}/dispatch`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        items: [
+          {
+            productSkuId: skuId.toString(),
+            serialNumbers: ['SN-DEAD-A1', 'SN-DEAD-A2']
+          }
+        ]
+      });
+    expect(dispatchRes.status).toBe(200);
+    expect(dispatchRes.body.data.transfer.status).toBe(TRANSFER_STATUS.IN_TRANSIT);
 
     const aInvAfter = await BranchInventory.findOne({ branchId: branchA._id, productSkuId: skuId }).lean();
     expect(aInvAfter.quantity).toBe(0);

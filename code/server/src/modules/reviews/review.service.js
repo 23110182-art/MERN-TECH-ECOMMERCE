@@ -140,4 +140,63 @@ export class ReviewService {
       }
     };
   }
+
+  /**
+   * Public: Lấy danh sách đánh giá của khách hàng đã mua sản phẩm (qua OrderReview liên kết Order)
+   */
+  static async getProductReviews(productId) {
+    if (!mongoose.Types.ObjectId.isValid(productId)) {
+      return { reviews: [], summary: { totalReviews: 0, avgRating: 0 } };
+    }
+
+    const orderDocs = await Order.find({
+      'items.productId': new mongoose.Types.ObjectId(String(productId))
+    })
+      .select('_id')
+      .lean();
+
+    if (orderDocs.length === 0) {
+      return { reviews: [], summary: { totalReviews: 0, avgRating: 0 } };
+    }
+
+    const orderIds = orderDocs.map((o) => o._id);
+    const [reviews, agg] = await Promise.all([
+      OrderReview.find({ orderId: { $in: orderIds } })
+        .populate('customerId', 'fullName')
+        .populate('branchId', 'name')
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean(),
+      OrderReview.aggregate([
+        { $match: { orderId: { $in: orderIds } } },
+        {
+          $group: {
+            _id: null,
+            totalReviews: { $sum: 1 },
+            avgRating: { $avg: '$rating' }
+          }
+        }
+      ])
+    ]);
+
+    const summary = agg[0]
+      ? {
+          totalReviews: agg[0].totalReviews || 0,
+          avgRating: Number((agg[0].avgRating || 0).toFixed(1))
+        }
+      : { totalReviews: 0, avgRating: 0 };
+
+    return {
+      reviews: reviews.map((rv) => ({
+        _id: rv._id,
+        rating: rv.rating,
+        comment: rv.comment,
+        tags: rv.tags || [],
+        createdAt: rv.createdAt,
+        customerName: rv.customerId?.fullName || 'Khách hàng TechOne',
+        branchName: rv.branchId?.name || ''
+      })),
+      summary
+    };
+  }
 }

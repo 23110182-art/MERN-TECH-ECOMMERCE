@@ -5,6 +5,7 @@ const { Schema } = mongoose;
 export const PO_STATUS = {
   DRAFT: 'DRAFT',
   ORDERED: 'ORDERED',
+  PARTIALLY_RECEIVED: 'PARTIALLY_RECEIVED',
   RECEIVED: 'RECEIVED',
   CANCELLED: 'CANCELLED'
 };
@@ -110,6 +111,11 @@ const purchaseOrderSchema = new Schema(
     totalAmount: {
       type: Number,
       required: true,
+      min: 0
+    },
+    receivedTotalAmount: {
+      type: Number,
+      default: 0,
       min: 0
     },
     paidAmount: {

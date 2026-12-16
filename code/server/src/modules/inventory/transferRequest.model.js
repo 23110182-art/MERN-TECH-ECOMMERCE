@@ -5,7 +5,8 @@ const { Schema } = mongoose;
 export const TRANSFER_REQUEST_STATUS = {
   PENDING: 'PENDING',
   APPROVED: 'APPROVED',
-  REJECTED: 'REJECTED'
+  REJECTED: 'REJECTED',
+  CANCELLED: 'CANCELLED'
 };
 
 const requestItemSchema = new Schema(

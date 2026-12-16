@@ -36,4 +36,11 @@ router.patch(
   ApprovalController.rejectRequest
 );
 
+router.patch(
+  '/:id/cancel',
+  authorize(USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SUPER_ADMIN),
+  validateDto(reviewApprovalSchema),
+  ApprovalController.cancelRequest
+);
+
 export default router;

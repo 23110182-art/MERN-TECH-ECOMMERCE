@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { X, MapPin, CheckCircle2, Navigation, Send } from 'lucide-react';
+import { useState } from 'react';
+import { X, MapPin, CheckCircle2, Navigation, Send, AlertTriangle } from 'lucide-react';
 
 export const BranchAllocationModal = ({
   isOpen,
@@ -10,37 +10,49 @@ export const BranchAllocationModal = ({
   isAllocating = false
 }) => {
   const displayBranches = branches && branches.length > 0
-    ? branches.map((b, idx) => ({
-        _id: b._id,
-        name: b.name || b.branchName || 'Chi nhánh TechOne',
-        distanceKm: b.distanceKm || (idx === 0 ? 1.2 : 3.5),
-        stockAvailable: b.stockAvailable ?? 0,
-        isRecommended: (b.stockAvailable ?? 0) > 0 && idx === 0
-      }))
+    ? branches.map((b) => {
+        const stockQty = Number(b.stockAvailable ?? 0);
+        const hasEnoughStock = b.hasEnoughStock !== undefined ? Boolean(b.hasEnoughStock) : stockQty > 0;
+        return {
+          _id: b._id,
+          name: b.name || b.branchName || 'Chi nhánh TechOne',
+          address: b.address || '',
+          distanceKm: b.distanceKm ?? null,
+          activeOrdersCount: Number(b.activeOrdersCount || 0),
+          stockAvailable: stockQty,
+          hasEnoughStock,
+          missingSkus: Array.isArray(b.missingSkus) ? b.missingSkus : [],
+          isCurrentBranch: order?.branchId && String(order.branchId) === String(b._id)
+        };
+      })
     : [];
 
-  const [selectedBranchId, setSelectedBranchId] = useState(
-    displayBranches[0]?._id || ''
-  );
+  const [selectedBranchId, setSelectedBranchId] = useState('');
 
-  useEffect(() => {
-    if (displayBranches.length > 0) {
-      const withStock = displayBranches.find((b) => b.stockAvailable > 0);
-      setSelectedBranchId(withStock?._id || displayBranches[0]._id);
-    }
-  }, [order?.orderCode, branches.length]);
+  const effectiveSelectedBranchId = displayBranches.some((b) => b._id === selectedBranchId)
+    ? selectedBranchId
+    : displayBranches.find((b) => b.hasEnoughStock && !b.isCurrentBranch)?._id ||
+      displayBranches.find((b) => b.hasEnoughStock)?._id ||
+      displayBranches[0]?._id ||
+      '';
 
   if (!isOpen || !order) return null;
 
   const handleConfirm = () => {
-    const branch = displayBranches.find((b) => b._id === selectedBranchId) || displayBranches[0];
+    const branch =
+      displayBranches.find((b) => b._id === effectiveSelectedBranchId) || displayBranches[0];
     if (branch) {
       onConfirmAllocation(order.orderCode, branch);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+    <div
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+    >
       <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col text-slate-100">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
@@ -82,7 +94,7 @@ export const BranchAllocationModal = ({
             </label>
             <div className="space-y-2">
               {displayBranches.map((branch) => {
-                const isSelected = branch._id === selectedBranchId;
+                const isSelected = branch._id === effectiveSelectedBranchId;
                 return (
                   <div
                     key={branch._id}
@@ -94,20 +106,50 @@ export const BranchAllocationModal = ({
                     }`}
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-bold">{branch.name}</span>
-                        {branch.isRecommended && (
+                        {branch.isCurrentBranch && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-700/60 text-slate-300 border border-slate-600">
+                            Đang gán hiện tại
+                          </span>
+                        )}
+                        {branch.hasEnoughStock ? (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                            Gần nhất
+                            Đủ hàng xuất
+                          </span>
+                        ) : (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1">
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            Không đủ tồn
                           </span>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-400 mt-0.5">
-                        Khoảng cách: <strong>{branch.distanceKm} km</strong> • Tồn khả dụng: <strong className="text-cyan-400">{branch.stockAvailable} máy</strong>
+                        {branch.distanceKm !== null
+                          ? `Cách điểm giao: ${branch.distanceKm.toFixed(1)} km • `
+                          : ''}
+                        Tải đang xử lý:{' '}
+                        <strong className={branch.activeOrdersCount >= 5 ? 'text-amber-300' : 'text-slate-200'}>
+                          {branch.activeOrdersCount} đơn
+                        </strong>{' '}
+                        • Tồn tối thiểu:{' '}
+                        <strong className={branch.hasEnoughStock ? 'text-cyan-400' : 'text-rose-400'}>
+                          {branch.stockAvailable} máy
+                        </strong>
                       </p>
+                      {branch.address && (
+                        <p className="text-[10px] text-slate-500 mt-0.5 line-clamp-1">
+                          {branch.address}
+                        </p>
+                      )}
+                      {!branch.hasEnoughStock && branch.missingSkus.length > 0 && (
+                        <p className="text-[10px] text-rose-300 mt-0.5">
+                          Thiếu: {branch.missingSkus.join(', ')}
+                        </p>
+                      )}
                     </div>
 
-                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${
+                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
                       isSelected ? 'border-blue-500 bg-blue-600 text-white' : 'border-slate-700 bg-slate-900'
                     }`}>
                       {isSelected && <CheckCircle2 className="w-3.5 h-3.5" />}

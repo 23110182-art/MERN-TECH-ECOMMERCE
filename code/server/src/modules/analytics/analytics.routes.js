@@ -23,6 +23,14 @@ router.get(
   AnalyticsController.getBranchStaffKpi
 );
 
+router.get(
+  '/branch-staff-kpi/:staffId/detail',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  scopeBranch,
+  AnalyticsController.getBranchStaffDetail
+);
+
 // Protected: Branch Strategic BI - Peak Hours, Sales Velocity & Aging Stock (UC-BM-07)
 router.get(
   '/branch-strategy',
@@ -30,6 +38,14 @@ router.get(
   authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
   scopeBranch,
   AnalyticsController.getBranchStrategy
+);
+
+router.get(
+  '/branch-reports',
+  protect,
+  authorize(USER_ROLES.SUPER_ADMIN, USER_ROLES.BRANCH_MANAGER),
+  scopeBranch,
+  AnalyticsController.getBranchReport
 );
 
 // Protected: View Business Intelligence Overview (SUPER_ADMIN, BRANCH_MANAGER - scoped by branch)

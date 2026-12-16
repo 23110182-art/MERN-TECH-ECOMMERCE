@@ -50,3 +50,24 @@ export const executeDeadStockRebalanceSchema = executeSupplyTransferSchema.exten
     .trim()
     .regex(objectIdRegex, 'sourceBranchId không hợp lệ')
 });
+
+export const executeBatchReplenishSchema = z
+  .object({
+    sourceBranchId: z.string().trim().regex(objectIdRegex, 'sourceBranchId không hợp lệ').optional(),
+    destinationBranchId: z
+      .string({ required_error: 'Chi nhánh đích là bắt buộc' })
+      .trim()
+      .regex(objectIdRegex, 'destinationBranchId không hợp lệ'),
+    items: z
+      .array(
+        z.object({
+          productId: z.string().trim().regex(objectIdRegex, 'productId không hợp lệ'),
+          productSkuId: z.string().trim().regex(objectIdRegex, 'productSkuId không hợp lệ'),
+          quantity: z.number().int().min(1, 'Số lượng điều chuyển tối thiểu 1'),
+          serialNumbers: z.array(z.string().trim().min(1)).optional().default([])
+        })
+      )
+      .min(1, 'Cần ít nhất 1 SKU để xuất chuyển kho'),
+    notes: z.string().trim().max(300).optional().default('')
+  })
+  .strict();

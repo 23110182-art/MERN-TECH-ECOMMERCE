@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Branch } from '../branches/branch.model.js';
 import { BranchInventory } from '../inventory/inventory.model.js';
+import { StockTransfer, TRANSFER_STATUS } from '../inventory/stockTransfer.model.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { Product } from '../products/product.model.js';
 import { Serial, SERIAL_STATUS } from '../serials/serial.model.js';
@@ -132,7 +133,7 @@ export class SupplyChainService {
       return { hqBranch: null, suggestions: [], total: 0 };
     }
 
-    const [lowBranchInvs, hqInvs] = await Promise.all([
+    const [lowBranchInvs, hqInvs, inTransitAgg] = await Promise.all([
       BranchInventory.find({
         branchId: { $ne: hqBranch._id },
         minStock: { $gt: 0 },
@@ -144,10 +145,38 @@ export class SupplyChainService {
       BranchInventory.find({
         branchId: hqBranch._id,
         quantity: { $gt: 0 }
-      }).lean()
+      }).lean(),
+      StockTransfer.aggregate([
+        { $match: { status: { $in: [TRANSFER_STATUS.IN_TRANSIT, TRANSFER_STATUS.PENDING_PICK] } } },
+        {
+          $project: {
+            destinationBranchId: 1,
+            lines: {
+              $cond: [
+                { $gt: [{ $size: { $ifNull: ['$items', []] } }, 0] },
+                '$items',
+                [{ productSkuId: '$productSkuId', quantity: '$quantity' }]
+              ]
+            }
+          }
+        },
+        { $unwind: '$lines' },
+        {
+          $group: {
+            _id: {
+              branchId: '$destinationBranchId',
+              productSkuId: '$lines.productSkuId'
+            },
+            inTransitQty: { $sum: '$lines.quantity' }
+          }
+        }
+      ])
     ]);
 
     const hqStockMap = new Map(hqInvs.map((inv) => [String(inv.productSkuId), Number(inv.quantity || 0)]));
+    const inTransitMap = new Map(
+      inTransitAgg.map((row) => [`${row._id.branchId}:${row._id.productSkuId}`, Number(row.inTransitQty || 0)])
+    );
 
     const suggestions = [];
     for (const inv of lowBranchInvs) {
@@ -158,11 +187,15 @@ export class SupplyChainService {
       const skuObj = (prod.skus || []).find((s) => String(s._id) === String(inv.productSkuId));
       if (!skuObj) continue;
 
+      const inTransitQty = inTransitMap.get(`${br._id}:${skuObj._id}`) || 0;
+      const effectiveStock = Number(inv.quantity || 0) + inTransitQty;
+      if (effectiveStock >= Number(inv.minStock || 0)) continue;
+
       const hqAvailable = hqStockMap.get(String(inv.productSkuId)) || 0;
       const neededQty =
-        Number(inv.maxStock || 0) > Number(inv.quantity || 0)
-          ? Number(inv.maxStock) - Number(inv.quantity)
-          : Number(inv.minStock) - Number(inv.quantity);
+        Number(inv.maxStock || 0) > effectiveStock
+          ? Number(inv.maxStock) - effectiveStock
+          : Number(inv.minStock) - effectiveStock;
 
       const recommendedQty = hqAvailable > 0 ? Math.min(neededQty, hqAvailable) : 0;
 
@@ -176,8 +209,10 @@ export class SupplyChainService {
         productName: prod.name,
         productSkuId: skuObj._id,
         sku: skuObj.sku,
+        costPrice: Number(skuObj.costPrice || 0),
         isSerialManaged: prod.isSerialManaged !== false,
         currentStock: Number(inv.quantity || 0),
+        inTransitQty,
         minStock: Number(inv.minStock || 0),
         maxStock: Number(inv.maxStock || 0),
         neededQty,
@@ -261,7 +296,8 @@ export class SupplyChainService {
   }
 
   /**
-   * 1-Click Duyệt & Xuất chuyển kho từ Kho HQ về Chi nhánh
+   * Tạo lệnh chờ soạn hàng (PENDING_PICK) từ Kho HQ về Chi nhánh
+   * Kho nguồn sẽ quét mã Serial thực tế trước khi xuất IN_TRANSIT
    */
   static async executeAutoReplenishment(dto, currentUser) {
     let sourceBranchId = dto.sourceBranchId;
@@ -273,18 +309,48 @@ export class SupplyChainService {
       sourceBranchId = hq._id.toString();
     }
 
-    return this.pickSerialsAndCreateTransfer(
+    return InventoryService.createPendingPickTransfer(
       {
         sourceBranchId,
         destinationBranchId: dto.destinationBranchId,
-        productId: dto.productId,
-        productSkuId: dto.productSkuId,
-        quantity: dto.quantity,
-        serialNumbers: dto.serialNumbers,
-        notes: dto.notes || 'HQ Auto-Replenishment theo định mức Min/Max'
+        items: [
+          {
+            productId: dto.productId,
+            productSkuId: dto.productSkuId,
+            quantity: dto.quantity
+          }
+        ],
+        notes: dto.notes || 'HQ Auto-Replenishment theo định mức Min/Max (Chờ kho nguồn quét xuất)'
       },
-      currentUser,
-      'INSUFFICIENT_HQ_SERIALS'
+      currentUser
+    );
+  }
+
+  /**
+   * Xuất gộp nhiều SKU vào 1 lệnh chờ soạn (PENDING_PICK) từ Kho HQ về 1 Chi nhánh
+   */
+  static async executeBatchReplenishment(dto, currentUser) {
+    let sourceBranchId = dto.sourceBranchId;
+    if (!sourceBranchId) {
+      const hq = await this.resolveDefaultHqBranch();
+      if (!hq) {
+        throw new AppError('Không tìm thấy Kho Tổng HQ đang hoạt động.', 404, 'WAREHOUSE_NOT_FOUND');
+      }
+      sourceBranchId = hq._id.toString();
+    }
+
+    return InventoryService.createPendingPickTransfer(
+      {
+        sourceBranchId,
+        destinationBranchId: dto.destinationBranchId,
+        items: (dto.items || []).map((it) => ({
+          productId: it.productId,
+          productSkuId: it.productSkuId,
+          quantity: it.quantity
+        })),
+        notes: dto.notes || `HQ Auto-Replenishment gộp ${(dto.items || []).length} SKU theo định mức Min/Max`
+      },
+      currentUser
     );
   }
 
@@ -437,18 +503,20 @@ export class SupplyChainService {
    * Thực thi luân chuyển hàng tồn chậm giữa chi nhánh thừa và thiếu (UC-HQ-07)
    */
   static async executeDeadStockRebalance(dto, currentUser) {
-    const transfer = await this.pickSerialsAndCreateTransfer(
+    const transfer = await InventoryService.createPendingPickTransfer(
       {
         sourceBranchId: dto.sourceBranchId,
         destinationBranchId: dto.destinationBranchId,
-        productId: dto.productId,
-        productSkuId: dto.productSkuId,
-        quantity: dto.quantity,
-        serialNumbers: dto.serialNumbers,
-        notes: dto.notes || 'HQ Luân chuyển giải phóng hàng tồn kho chậm'
+        items: [
+          {
+            productId: dto.productId,
+            productSkuId: dto.productSkuId,
+            quantity: dto.quantity
+          }
+        ],
+        notes: dto.notes || 'HQ Luân chuyển giải phóng hàng tồn kho chậm (Chờ kho nguồn quét xuất)'
       },
-      currentUser,
-      'INSUFFICIENT_SOURCE_SERIALS'
+      currentUser
     );
 
     AuditLogService.record({

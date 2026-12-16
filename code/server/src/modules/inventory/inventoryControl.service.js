@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { Stocktake, STOCKTAKE_STATUS } from './stocktake.model.js';
 import { TransferRequest, TRANSFER_REQUEST_STATUS } from './transferRequest.model.js';
-import { RmaOutbound } from './rmaOutbound.model.js';
+import { RmaOutbound, RMA_OUTBOUND_STATUS, RMA_RESOLUTION_TYPES } from './rmaOutbound.model.js';
+import { BranchInventory } from './inventory.model.js';
 import { InventoryService } from './inventory.service.js';
 import { Serial, SERIAL_STATUS } from '../serials/serial.model.js';
 import { Product } from '../products/product.model.js';
@@ -42,15 +43,23 @@ export class InventoryControlService {
   }
 
   // ==========================================
-  // 1. KIỂM KHO ĐỊNH KỲ THEO IMEI/SERIAL (UC-BM-05)
+  // 1. KIỂM KHO ĐỊNH KỲ THEO IMEI/SERIAL & SỐ LƯỢNG (UC-BM-05)
   // ==========================================
-  static computeStocktakeMetrics(expectedSerials = [], scannedSerials = []) {
+  static computeStocktakeMetrics(expectedSerials = [], scannedSerials = [], quantityItems = []) {
     const expectedSet = new Set(expectedSerials.map((s) => s.serialNumber.toUpperCase()));
     const scannedSet = new Set(scannedSerials.map((s) => s.toUpperCase()));
 
     const matchedCount = [...scannedSet].filter((sn) => expectedSet.has(sn)).length;
     const surplusSerials = [...scannedSet].filter((sn) => !expectedSet.has(sn));
     const missingSerials = [...expectedSet].filter((sn) => !scannedSet.has(sn));
+
+    const qItems = Array.isArray(quantityItems) ? quantityItems : [];
+    const quantitySkuCount = qItems.length;
+    const quantityExpectedTotal = qItems.reduce((sum, it) => sum + Number(it.expectedQuantity || 0), 0);
+    const quantityCountedTotal = qItems.reduce((sum, it) => sum + Number(it.countedQuantity || 0), 0);
+    const quantityDiscrepancyCount = qItems.filter(
+      (it) => Number(it.countedQuantity || 0) !== Number(it.expectedQuantity || 0)
+    ).length;
 
     return {
       missingSerials,
@@ -60,7 +69,11 @@ export class InventoryControlService {
         scannedCount: scannedSet.size,
         matchedCount,
         missingCount: missingSerials.length,
-        surplusCount: surplusSerials.length
+        surplusCount: surplusSerials.length,
+        quantitySkuCount,
+        quantityExpectedTotal,
+        quantityCountedTotal,
+        quantityDiscrepancyCount
       }
     };
   }
@@ -76,12 +89,20 @@ export class InventoryControlService {
       throw new AppError('Chi nhánh không tồn tại.', 404, 'BRANCH_NOT_FOUND');
     }
 
-    const activeSerials = await Serial.find({
-      branchId,
-      status: SERIAL_STATUS.IN_STOCK
-    })
-      .populate('productId', 'name skus')
-      .lean();
+    const [activeSerials, branchInventories] = await Promise.all([
+      Serial.find({
+        branchId,
+        status: SERIAL_STATUS.IN_STOCK
+      })
+        .populate('productId', 'name skus')
+        .lean(),
+      BranchInventory.find({
+        branchId,
+        quantity: { $gt: 0 }
+      })
+        .populate('productId', 'name skus isSerialManaged')
+        .lean()
+    ]);
 
     const expectedSerials = activeSerials.map((sn) => {
       const prod = sn.productId;
@@ -95,6 +116,25 @@ export class InventoryControlService {
       };
     });
 
+    const quantityItems = branchInventories
+      .filter((inv) => inv.productId && inv.productId.isSerialManaged === false)
+      .map((inv) => {
+        const prod = inv.productId;
+        const skuObj = prod?.skus?.find((s) => s._id.toString() === inv.productSkuId.toString());
+        const expectedQty = Number(inv.quantity || 0);
+        return {
+          productId: prod._id,
+          productSkuId: inv.productSkuId,
+          sku: skuObj?.sku || '',
+          productName: prod.name || 'Sản phẩm số lượng',
+          expectedQuantity: expectedQty,
+          countedQuantity: 0,
+          variance: -expectedQty
+        };
+      });
+
+    const metrics = this.computeStocktakeMetrics(expectedSerials, [], quantityItems);
+
     const doc = await Stocktake.create({
       stocktakeCode: this.generateCode('STK'),
       branchId,
@@ -104,16 +144,11 @@ export class InventoryControlService {
       },
       note: payload.note || '',
       expectedSerials,
+      quantityItems,
       scannedSerials: [],
-      missingSerials: [],
+      missingSerials: metrics.missingSerials,
       surplusSerials: [],
-      summary: {
-        expectedCount: expectedSerials.length,
-        scannedCount: 0,
-        matchedCount: 0,
-        missingCount: expectedSerials.length,
-        surplusCount: 0
-      }
+      summary: metrics.summary
     });
 
     return doc;
@@ -157,6 +192,20 @@ export class InventoryControlService {
     return doc;
   }
 
+  static applyQuantityCounts(quantityItems = [], quantityCounts = []) {
+    if (!Array.isArray(quantityCounts) || quantityCounts.length === 0) return;
+    const countMap = new Map(
+      quantityCounts.map((qc) => [String(qc.productSkuId), Math.max(0, Number(qc.countedQuantity || 0))])
+    );
+    for (const item of quantityItems) {
+      const key = item.productSkuId?.toString();
+      if (key && countMap.has(key)) {
+        item.countedQuantity = countMap.get(key);
+        item.variance = item.countedQuantity - Number(item.expectedQuantity || 0);
+      }
+    }
+  }
+
   static async scanStocktakeSerials(stocktakeId, payload, currentUser) {
     const doc = await Stocktake.findById(stocktakeId);
     if (!doc) {
@@ -173,22 +222,42 @@ export class InventoryControlService {
     if (payload.serialNumber) inputs.push(payload.serialNumber);
     if (Array.isArray(payload.serialNumbers)) inputs.push(...payload.serialNumbers);
 
-    const normalized = [...new Set(inputs.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
-    if (normalized.length === 0) {
+    const addSerials = [...new Set(inputs.map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+    const removeSerials = [
+      ...new Set(
+        (Array.isArray(payload.removeSerials) ? payload.removeSerials : [])
+          .map((s) => String(s).trim().toUpperCase())
+          .filter(Boolean)
+      )
+    ];
+    const quantityCounts = Array.isArray(payload.quantityCounts) ? payload.quantityCounts : [];
+
+    if (addSerials.length === 0 && removeSerials.length === 0 && quantityCounts.length === 0) {
       throw new AppError('Vui lòng nhập hoặc quét ít nhất 1 mã Serial.', 400, 'EMPTY_SERIAL');
     }
 
     const scannedSet = new Set(doc.scannedSerials);
     const newlyAdded = [];
-    for (const sn of normalized) {
+    for (const sn of addSerials) {
       if (!scannedSet.has(sn)) {
         scannedSet.add(sn);
         newlyAdded.push(sn);
       }
     }
 
+    let removedCount = 0;
+    for (const sn of removeSerials) {
+      if (scannedSet.delete(sn)) {
+        removedCount += 1;
+      }
+    }
+
+    if (quantityCounts.length > 0) {
+      this.applyQuantityCounts(doc.quantityItems, quantityCounts);
+    }
+
     doc.scannedSerials = [...scannedSet];
-    const metrics = this.computeStocktakeMetrics(doc.expectedSerials, doc.scannedSerials);
+    const metrics = this.computeStocktakeMetrics(doc.expectedSerials, doc.scannedSerials, doc.quantityItems);
     doc.surplusSerials = metrics.surplusSerials;
     doc.missingSerials = metrics.missingSerials;
     doc.summary = metrics.summary;
@@ -196,7 +265,8 @@ export class InventoryControlService {
 
     return {
       stocktake: doc,
-      newlyAddedCount: newlyAdded.length
+      newlyAddedCount: newlyAdded.length,
+      removedCount
     };
   }
 
@@ -212,7 +282,11 @@ export class InventoryControlService {
       throw new AppError('Phiếu kiểm kho này đã được chốt trước đó.', 400, 'STOCKTAKE_ALREADY_COMPLETED');
     }
 
-    const metrics = this.computeStocktakeMetrics(doc.expectedSerials, doc.scannedSerials);
+    if (Array.isArray(payload.quantityCounts) && payload.quantityCounts.length > 0) {
+      this.applyQuantityCounts(doc.quantityItems, payload.quantityCounts);
+    }
+
+    const metrics = this.computeStocktakeMetrics(doc.expectedSerials, doc.scannedSerials, doc.quantityItems);
     doc.missingSerials = metrics.missingSerials;
     doc.surplusSerials = metrics.surplusSerials;
     doc.summary = metrics.summary;
@@ -224,6 +298,11 @@ export class InventoryControlService {
     doc.completedAt = new Date();
     if (payload.note) doc.note = payload.note;
     await doc.save();
+
+    const qtyNote =
+      doc.summary.quantitySkuCount > 0
+        ? ` | Hàng SL: ${doc.summary.quantityCountedTotal}/${doc.summary.quantityExpectedTotal} (Lệch ${doc.summary.quantityDiscrepancyCount} SKU)`
+        : '';
 
     AuditLogService.record({
       actor: currentUser,
@@ -238,8 +317,8 @@ export class InventoryControlService {
         after: doc.summary
       },
       context: {
-        reason: doc.note || 'Chốt biên bản kiểm kho Serial định kỳ',
-        notes: `Kỳ vọng: ${doc.summary.expectedCount} | Khớp: ${doc.summary.matchedCount} | Thiếu: ${doc.summary.missingCount} | Thừa: ${doc.summary.surplusCount}`
+        reason: doc.note || 'Chốt biên bản kiểm kho định kỳ',
+        notes: `Serial kỳ vọng: ${doc.summary.expectedCount} | Khớp: ${doc.summary.matchedCount} | Thiếu: ${doc.summary.missingCount} | Thừa: ${doc.summary.surplusCount}${qtyNote}`
       }
     });
 
@@ -340,6 +419,8 @@ export class InventoryControlService {
     return TransferRequest.find(filter)
       .populate('requestingBranchId', 'name branchCode')
       .populate('sourceBranchId', 'name branchCode isHeadquarter')
+      .populate('linkedTransferId', 'transferCode status')
+      .populate('items.productId', 'isSerialManaged')
       .sort({ createdAt: -1 })
       .limit(50)
       .lean();
@@ -443,6 +524,43 @@ export class InventoryControlService {
     };
     reqDoc.reviewedAt = new Date();
     reqDoc.reviewNote = payload.reviewNote || 'Kho nguồn hiện chưa đủ tồn để cấp';
+    await reqDoc.save();
+
+    return reqDoc;
+  }
+
+  static async cancelTransferRequest(requestId, payload, currentUser) {
+    if (!mongoose.Types.ObjectId.isValid(requestId)) {
+      throw new AppError('Mã yêu cầu điều chuyển không hợp lệ.', 400, 'INVALID_ID');
+    }
+
+    const reqDoc = await TransferRequest.findById(requestId);
+    if (!reqDoc) {
+      throw new AppError('Không tìm thấy yêu cầu xin cấp hàng.', 404, 'TRANSFER_REQUEST_NOT_FOUND');
+    }
+
+    if (
+      currentUser.role !== USER_ROLES.SUPER_ADMIN &&
+      reqDoc.requestingBranchId.toString() !== currentUser.branchId?.toString()
+    ) {
+      throw new AppError(
+        'Chỉ chi nhánh đã gửi yêu cầu hoặc HQ Admin mới có quyền hủy yêu cầu này.',
+        403,
+        'CROSS_BRANCH_ACCESS_DENIED'
+      );
+    }
+
+    if (reqDoc.status !== TRANSFER_REQUEST_STATUS.PENDING) {
+      throw new AppError(`Yêu cầu này đã được xử lý (${reqDoc.status}), không thể hủy.`, 400, 'ALREADY_REVIEWED');
+    }
+
+    reqDoc.status = TRANSFER_REQUEST_STATUS.CANCELLED;
+    reqDoc.reviewedBy = {
+      userId: currentUser.id,
+      fullName: currentUser.fullName || 'Chi nhánh yêu cầu'
+    };
+    reqDoc.reviewedAt = new Date();
+    reqDoc.reviewNote = payload.reviewNote || 'Chi nhánh yêu cầu tự hủy phiếu xin hàng';
     await reqDoc.save();
 
     return reqDoc;
@@ -567,6 +685,153 @@ export class InventoryControlService {
     });
 
     return doc;
+  }
+
+  static async completeRmaOutbound(rmaId, payload, currentUser) {
+    if (!mongoose.Types.ObjectId.isValid(rmaId)) {
+      throw new AppError('Mã phiếu RMA không hợp lệ.', 400, 'INVALID_ID');
+    }
+
+    const doc = await RmaOutbound.findById(rmaId);
+    if (!doc) {
+      throw new AppError('Không tìm thấy phiếu xuất trả RMA.', 404, 'RMA_NOT_FOUND');
+    }
+
+    this.assertSameBranchAccess(doc.branchId, currentUser);
+
+    if (doc.status === RMA_OUTBOUND_STATUS.COMPLETED) {
+      throw new AppError('Phiếu RMA này đã được xác nhận hoàn tất trước đó.', 400, 'RMA_ALREADY_COMPLETED');
+    }
+
+    const resolutionType = payload.resolutionType;
+    const resolutionNote = String(payload.resolutionNote || '').trim();
+
+    if (resolutionType === RMA_RESOLUTION_TYPES.RETURNED_TO_STOCK && Array.isArray(doc.items) && doc.items.length > 0) {
+      const serialNumbers = doc.items.map((it) => it.serialNumber).filter(Boolean);
+      if (serialNumbers.length > 0) {
+        await Serial.updateMany(
+          { serialNumber: { $in: serialNumbers }, branchId: doc.branchId },
+          { $set: { status: SERIAL_STATUS.IN_STOCK } }
+        );
+      }
+
+      const qtyBySku = new Map();
+      for (const it of doc.items) {
+        const skuKey = it.productSkuId?.toString();
+        if (!skuKey) continue;
+        const cur = qtyBySku.get(skuKey) || { productId: it.productId, productSkuId: it.productSkuId, count: 0 };
+        cur.count += 1;
+        qtyBySku.set(skuKey, cur);
+      }
+
+      for (const entry of qtyBySku.values()) {
+        await BranchInventory.findOneAndUpdate(
+          {
+            branchId: doc.branchId,
+            productId: entry.productId,
+            productSkuId: entry.productSkuId
+          },
+          { $inc: { quantity: entry.count } },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+      }
+    }
+
+    doc.status = RMA_OUTBOUND_STATUS.COMPLETED;
+    doc.resolutionType = resolutionType;
+    doc.resolutionNote = resolutionNote;
+    doc.completedBy = {
+      userId: currentUser.id,
+      fullName: currentUser.fullName || 'Quản lý chi nhánh'
+    };
+    doc.completedAt = new Date();
+    await doc.save();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.RMA_OUTBOUND_COMPLETE,
+      target: {
+        model: 'RmaOutbound',
+        entityId: doc._id,
+        code: doc.rmaCode,
+        name: `Hoàn tất RMA ${doc.rmaCode}`
+      },
+      changes: {
+        before: { status: RMA_OUTBOUND_STATUS.IN_PROGRESS },
+        after: { status: doc.status, resolutionType, resolutionNote }
+      },
+      context: {
+        reason: resolutionNote,
+        notes:
+          resolutionType === RMA_RESOLUTION_TYPES.RETURNED_TO_STOCK
+            ? `Khôi phục ${doc.items?.length || 0} Serial về IN_STOCK tại chi nhánh`
+            : `Đóng lô RMA (${doc.items?.length || 0} máy đã thu hồi / bồi hoàn)`
+      }
+    });
+
+    return doc;
+  }
+
+  static async markSerialDefective(payload, currentUser) {
+    const branchId = this.resolveTargetBranch(payload.branchId, currentUser);
+    if (!branchId) {
+      throw new AppError('Không xác định được chi nhánh báo hỏng.', 400, 'BRANCH_REQUIRED');
+    }
+
+    const serialNumber = String(payload.serialNumber || '').trim().toUpperCase();
+    const serial = await Serial.findOne({ serialNumber, branchId });
+    if (!serial) {
+      throw new AppError(
+        `Không tìm thấy mã Serial '${serialNumber}' thuộc chi nhánh này.`,
+        404,
+        'SERIAL_NOT_FOUND'
+      );
+    }
+
+    if (serial.status !== SERIAL_STATUS.IN_STOCK) {
+      throw new AppError(
+        `Chỉ có thể báo hỏng Serial đang ở trạng thái IN_STOCK tại chi nhánh (hiện tại: ${serial.status}).`,
+        400,
+        'INVALID_SERIAL_STATUS'
+      );
+    }
+
+    await BranchInventory.findOneAndUpdate(
+      {
+        branchId,
+        productSkuId: serial.productSkuId,
+        quantity: { $gte: 1 }
+      },
+      { $inc: { quantity: -1 } }
+    );
+
+    serial.status = SERIAL_STATUS.DEFECTIVE;
+    await serial.save();
+
+    const defectType = String(payload.defectType || 'Lỗi kỹ thuật').trim();
+    const reason = String(payload.reason || '').trim();
+
+    AuditLogService.record({
+      actor: currentUser,
+      action: AUDIT_ACTIONS.SERIAL_MARK_DEFECTIVE,
+      target: {
+        model: 'Serial',
+        entityId: serial._id,
+        code: serial.serialNumber,
+        name: `Báo hỏng Serial ${serial.serialNumber}`
+      },
+      changes: {
+        before: { status: SERIAL_STATUS.IN_STOCK },
+        after: { status: SERIAL_STATUS.DEFECTIVE, defectType }
+      },
+      context: {
+        branchId,
+        reason,
+        notes: `[${defectType}] ${reason} (Đã tách 1 máy khỏi tồn kho bán)`
+      }
+    });
+
+    return serial;
   }
 }
 
