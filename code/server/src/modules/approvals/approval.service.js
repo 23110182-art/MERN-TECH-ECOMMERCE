@@ -9,6 +9,7 @@ import {
 import { Order, ORDER_STATUS, ORDER_TYPES } from '../orders/order.model.js';
 import { OrderReturnService } from '../orders/orderReturn.service.js';
 import { OrderService } from '../orders/order.service.js';
+import { getLineRefund } from '../orders/orderPricing.js';
 import { PosShift, SHIFT_STATUS } from '../shifts/posShift.model.js';
 import { PosShiftService } from '../shifts/posShift.service.js';
 import { BranchExpense, EXPENSE_STATUS } from '../finance/branchExpense.model.js';
@@ -77,17 +78,7 @@ export class ApprovalService {
             'RETURN_QUANTITY_EXCEEDED'
           );
         }
-        estimatedAmount += Number(orderItem.unitPrice || 0) * qtyToReturn;
-      }
-      const grossItemsTotal = (order.items || []).reduce(
-        (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.quantity || 1),
-        0
-      );
-      const orderDiscount = Math.max(0, Number(order.discountAmount || 0));
-      if (orderDiscount > 0 && grossItemsTotal > 0) {
-        estimatedAmount = Math.round(
-          (estimatedAmount * Math.max(0, grossItemsTotal - orderDiscount)) / grossItemsTotal
-        );
+        estimatedAmount += getLineRefund(order, orderItem, qtyToReturn);
       }
       const maxRemainingRefundable = Math.max(0, Number(order.totalAmount || 0) - Number(order.refundedAmount || 0));
       estimatedAmount = Math.min(estimatedAmount, maxRemainingRefundable);

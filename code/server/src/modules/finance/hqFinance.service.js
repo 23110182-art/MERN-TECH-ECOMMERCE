@@ -212,7 +212,7 @@ export class HqFinanceService {
 
     const [staffUsers, branches] = await Promise.all([
       staffIds.length
-        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId commissionRate').lean()
+        ? User.find({ _id: { $in: staffIds } }).select('fullName email branchId role commissionRate').lean()
         : [],
       Branch.find().select('branchCode name').lean()
     ]);
@@ -224,6 +224,11 @@ export class HqFinanceService {
     const byStaffBranchRevenue = new Map();
 
     for (const ord of orders) {
+      const sKey = String(ord.staffId);
+      const staffUser = staffMap.get(sKey);
+      // Không tính hoa hồng bán hàng cho tài khoản SHIPPER
+      if (staffUser?.role === USER_ROLES.SHIPPER) continue;
+
       const keptGross = (ord.items || []).reduce((sum, it) => {
         const keptQty = Math.max(0, Number(it.quantity || 0) - Number(it.returnedQuantity || 0));
         return sum + keptQty * Number(it.unitPrice || 0);
@@ -232,11 +237,10 @@ export class HqFinanceService {
         ? Math.max(0, Number(ord.totalAmount || 0) - Number(ord.refundedAmount || 0))
         : 0;
 
-      const sKey = String(ord.staffId);
-      const staffRate = Number(staffMap.get(sKey)?.commissionRate ?? 0.5);
+      const staffRate = Number(staffUser?.commissionRate ?? 0.5);
       const staffRec = byStaff.get(sKey) || {
         staffId: ord.staffId,
-        fullName: staffMap.get(sKey)?.fullName || 'Nhân viên POS',
+        fullName: staffUser?.fullName || 'Nhân viên POS',
         branchCode: branchMap.get(String(ord.branchId))?.branchCode || '',
         ordersCount: 0,
         netRevenue: 0,

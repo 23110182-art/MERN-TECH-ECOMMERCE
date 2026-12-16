@@ -127,6 +127,18 @@ export const PortalLayout = () => {
 
   const operationsLinks = [
     {
+      to: '/portal/delivery',
+      label: 'Giao hàng và COD',
+      icon: Truck,
+      roles: ['SHIPPER', 'STAFF', 'BRANCH_MANAGER', 'SUPER_ADMIN']
+    },
+    {
+      to: '/portal/cashflow',
+      label: 'Dòng tiền chi nhánh',
+      icon: Coins,
+      roles: ['BRANCH_MANAGER']
+    },
+    {
       to: '/portal/pos',
       label: 'Bán Hàng Tại Quầy (POS)',
       icon: ShoppingBag,
@@ -253,24 +265,28 @@ export const PortalLayout = () => {
       to: '/portal/admin/audit-logs',
       label: 'Nhật Ký Hệ Thống',
       icon: ShieldAlert,
-      roles: ['SUPER_ADMIN']
+      roles: ['BRANCH_MANAGER', 'SUPER_ADMIN']
     }
   ].filter((item) => item.roles.includes(userRole));
 
   const superAdminExecutiveLinks = [
     { to: '/portal/hq/command-center', label: 'Trung Tâm Điều Hành HQ', icon: BellRing },
+    { to: '/portal/cashflow', label: 'Dòng tiền chi nhánh', icon: Coins },
     { to: '/portal/admin/analytics', label: 'Báo Cáo Doanh Thu & Lãi Lỗ', icon: BarChart3 },
     { to: '/portal/settlements', label: 'Đối Soát Liên Chi Nhánh', icon: CreditCard },
     { to: '/portal/admin/audit-logs', label: 'Nhật Ký Hệ Thống', icon: ShieldAlert }
   ];
 
   const superAdminSupplyLinks = [
+    { to: '/portal/delivery', label: 'Giao hàng và COD', icon: Truck },
     { to: '/portal/hq/procurement', label: 'Kho Tổng & Nhà Cung Cấp', icon: Truck },
     { to: '/portal/hq/supply-chain', label: 'Điều Phối & Dự Báo Hàng', icon: ArrowLeftRight },
     { to: '/portal/admin/orders-dispatch', label: 'Điều Phối Đơn Online', icon: Truck }
   ];
 
   const superAdminMasterLinks = [
+    { to: '/portal/admin/promotions', label: 'Mã giảm giá và khuyến mãi', icon: Coins },
+    { to: '/portal/admin/loyalty', label: 'Tích điểm và phần thưởng', icon: ShieldCheck },
     { to: '/portal/admin/products', label: 'Danh Mục Sản Phẩm', icon: Box },
     { to: '/portal/admin/branches-rbac', label: 'Chi Nhánh & Phân Quyền', icon: Store },
     { to: '/portal/admin/import-serials', label: 'Nhập Tồn Kho Excel', icon: Barcode }
@@ -505,7 +521,7 @@ export const PortalLayout = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          {userRole !== 'SHIPPER' && <div className="flex items-center gap-3">
             <NavLink
               to="/portal/pos"
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-600/20"
@@ -515,7 +531,7 @@ export const PortalLayout = () => {
             </NavLink>
             <ApprovalAlertBell />
             <OrderAlertBell compact />
-          </div>
+          </div>}
         </header>
 
         {/* Content Outlet */}

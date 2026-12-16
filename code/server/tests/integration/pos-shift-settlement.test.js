@@ -6,6 +6,7 @@ import { setupTestDB } from '../setup.js';
 import { User, USER_ROLES } from '../../src/modules/users/user.model.js';
 import { Branch } from '../../src/modules/branches/branch.model.js';
 import { PosShift } from '../../src/modules/shifts/posShift.model.js';
+import { AuditLog, AUDIT_ACTIONS } from '../../src/modules/audit/auditLog.model.js';
 import { InterBranchSettlement, SETTLEMENT_STATUS, SETTLEMENT_TYPE } from '../../src/modules/accounting/interBranchSettlement.model.js';
 import { Order, ORDER_TYPES, ORDER_STATUS, PAYMENT_METHODS, PAYMENT_STATUS } from '../../src/modules/orders/order.model.js';
 
@@ -354,17 +355,29 @@ describe('POS Shifts & Inter-Branch Settlement Integration Tests', () => {
       expect(listRes.body.data.summary.totalPendingPayable).toBeGreaterThanOrEqual(26400000);
 
       // 2. Super Admin thanh toán bù trừ
-      const settleRes = await request(app)
+      const settle = (bankTransferRef) => request(app)
         .post(`/api/v1/settlements/${settlement._id}/settle`)
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
-          bankTransferRef: 'VCB-FT-999888777',
+          bankTransferRef,
           notes: 'Đã hoàn trả giá vốn và hoa hồng showroom tháng 11'
         });
 
-      expect(settleRes.status).toBe(200);
+      const responses = await Promise.all([
+        settle('VCB-FT-999888777'),
+        settle('VCB-FT-999888778')
+      ]);
+      expect(responses.map((response) => response.status).sort()).toEqual([200, 400]);
+      const settleRes = responses.find((response) => response.status === 200);
+      const settledRef = settleRes.body.data.settlement.bankTransferRef;
       expect(settleRes.body.data.settlement.status).toBe('SETTLED');
-      expect(settleRes.body.data.settlement.bankTransferRef).toBe('VCB-FT-999888777');
+      expect((await InterBranchSettlement.findById(settlement._id)).bankTransferRef).toBe(settledRef);
+      const logs = await AuditLog.find({
+        'target.entityId': settlement._id,
+        action: AUDIT_ACTIONS.SETTLEMENT_PAYMENT
+      });
+      expect(logs).toHaveLength(1);
+      expect(logs[0].changes.after).toMatchObject({ status: 'SETTLED', bankTransferRef: settledRef, amount: 26400000 });
     });
   });
 });

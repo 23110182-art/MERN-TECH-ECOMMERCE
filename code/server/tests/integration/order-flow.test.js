@@ -795,6 +795,7 @@ describe('Order & POS Checkout Module Integration Tests', () => {
       clickCollectOrder = await Order.create({
         orderCode: 'ORD-B2C-CC-001',
         orderType: ORDER_TYPES.B2C_ONLINE,
+        fulfillmentMethod: FULFILLMENT_METHODS.CLICK_COLLECT,
         branchId: branchA._id,
         customerId: customerUser._id,
         customerInfo: {
@@ -817,7 +818,7 @@ describe('Order & POS Checkout Module Integration Tests', () => {
         totalAmount: 18490000,
         paymentMethod: PAYMENT_METHODS.CASH,
         paymentStatus: PAYMENT_STATUS.PENDING,
-        orderStatus: ORDER_STATUS.READY_FOR_SHIPPING
+        orderStatus: ORDER_STATUS.READY_FOR_PICKUP
       });
     });
 
@@ -881,6 +882,17 @@ describe('Order & POS Checkout Module Integration Tests', () => {
         .send({ reason: 'Nhân viên muốn tự hủy' });
 
       expect(res.status).toBe(403);
+    });
+
+    test('Không hoàn tất đơn nhận tại quầy khi VNPay chưa xác nhận', async () => {
+      await Order.updateOne({ _id: clickCollectOrder._id }, { $set: { paymentMethod: PAYMENT_METHODS.VNPAY } });
+      const response = await request(app)
+        .patch(`/api/v1/orders/${clickCollectOrder._id}/complete`)
+        .set('Authorization', `Bearer ${staffAToken}`)
+        .send({ paymentMethod: PAYMENT_METHODS.CASH });
+      expect(response.status).toBe(409);
+      expect(response.body.errorCode).toBe('ORDER_PAYMENT_PENDING');
+      expect((await Order.findById(clickCollectOrder._id)).orderStatus).toBe(ORDER_STATUS.READY_FOR_PICKUP);
     });
 
     test('Negative Path: Không thể hủy đơn hàng đã COMPLETED -> HTTP 400', async () => {

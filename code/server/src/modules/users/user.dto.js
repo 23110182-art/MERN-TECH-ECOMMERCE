@@ -26,6 +26,7 @@ export const createUserSchema = z
       USER_ROLES.SUPER_ADMIN,
       USER_ROLES.BRANCH_MANAGER,
       USER_ROLES.STAFF,
+      USER_ROLES.SHIPPER,
       USER_ROLES.CUSTOMER
     ]),
     branchId: optionalBranchIdSchema,
@@ -33,14 +34,14 @@ export const createUserSchema = z
   })
   .refine(
     (data) => {
-      if (data.role === USER_ROLES.STAFF || data.role === USER_ROLES.BRANCH_MANAGER) {
+      if ([USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SHIPPER].includes(data.role)) {
         return Boolean(data.branchId);
       }
       return true;
     },
     {
       message:
-        'Chi nhánh là bắt buộc đối với nhân viên (STAFF) và quản lý chi nhánh (BRANCH_MANAGER)',
+        'Chi nhánh là bắt buộc đối với nhân sự chi nhánh',
       path: ['branchId']
     }
   );
@@ -64,6 +65,7 @@ export const updateUserSchema = z.object({
       USER_ROLES.SUPER_ADMIN,
       USER_ROLES.BRANCH_MANAGER,
       USER_ROLES.STAFF,
+      USER_ROLES.SHIPPER,
       USER_ROLES.CUSTOMER
     ])
     .optional(),
@@ -80,6 +82,7 @@ export const queryUsersSchema = z.object({
       USER_ROLES.SUPER_ADMIN,
       USER_ROLES.BRANCH_MANAGER,
       USER_ROLES.STAFF,
+      USER_ROLES.SHIPPER,
       USER_ROLES.CUSTOMER
     ])
     .optional(),

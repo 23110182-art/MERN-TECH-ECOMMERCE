@@ -7,8 +7,10 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "dev:demo": "node src/scripts/startDemo.js",
     "lint": "eslint .",
     "seed": "node src/scripts/seed.js",
+    "seed:operations": "node src/scripts/seedOperations.js",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --detectOpenHandles",
     "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --coverage --runInBand --detectOpenHandles"
   },

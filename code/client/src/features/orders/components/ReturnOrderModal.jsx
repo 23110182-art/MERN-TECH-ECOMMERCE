@@ -17,6 +17,37 @@ import approvalService, { HIGH_VALUE_RETURN_THRESHOLD } from '../../approvals/se
 
 const formatVND = (val) => `${Number(val || 0).toLocaleString('vi-VN')} ₫`;
 
+const calcOrderLineRefund = (order, item, quantity) => {
+  const orderItems = order?.items || [];
+  const line = orderItems.find(
+    (it) => String(it._id || it.productSkuId) === String(item.orderItemId || item.productSkuId)
+  );
+  if (!line) return Number(item.unitPrice || 0) * Number(quantity || 0);
+  const units = Number(line.quantity || 1);
+  const alreadyReturned = Number(line.returnedQuantity || 0);
+  const gross = Number(line.unitPrice || 0) * units;
+  const lineGross = (row) => Number(row.unitPrice || 0) * Number(row.quantity || 0);
+  const grossOrder = orderItems.reduce((sum, row) => sum + lineGross(row), 0);
+  const index = orderItems.findIndex((row) => String(row._id) === String(line._id));
+  const precedingGross = orderItems
+    .slice(0, Math.max(0, index))
+    .reduce((sum, row) => sum + lineGross(row), 0);
+  const manualDiscount = Math.max(
+    0,
+    Number(order?.discountAmount || 0) - Number(order?.promotion?.amount || 0)
+  );
+  const allocatedManual = grossOrder
+    ? Math.round((manualDiscount * (precedingGross + gross)) / grossOrder) -
+      Math.round((manualDiscount * precedingGross) / grossOrder)
+    : 0;
+  const lineDiscount = Number(line.promotionDiscountAmount || 0) + allocatedManual;
+  const net = Math.max(0, gross - lineDiscount);
+  return (
+    Math.round((net * (alreadyReturned + Number(quantity || 0))) / units) -
+    Math.round((net * alreadyReturned) / units)
+  );
+};
+
 export const ReturnOrderModal = ({ isOpen, onClose, order, onReturnSuccess }) => {
   const authUser = useSelector((state) => state.auth?.user);
   const [selectedMap, setSelectedMap] = useState({});
@@ -116,8 +147,8 @@ export const ReturnOrderModal = ({ isOpen, onClose, order, onReturnSuccess }) =>
   }, [selectedMap]);
 
   const totalRefundAmount = useMemo(() => {
-    return selectedItemsList.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
-  }, [selectedItemsList]);
+    return selectedItemsList.reduce((sum, it) => sum + calcOrderLineRefund(order, it, it.quantity), 0);
+  }, [order, selectedItemsList]);
 
   const needsManagerApproval =
     authUser?.role === 'STAFF' && totalRefundAmount > HIGH_VALUE_RETURN_THRESHOLD;
@@ -408,11 +439,11 @@ export const ReturnOrderModal = ({ isOpen, onClose, order, onReturnSuccess }) =>
           {/* Tổng tiền hoàn trả */}
           <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/30 flex items-center justify-between">
             <div>
-              <span className="text-xs font-bold text-rose-300 block">Tổng tiền cần hoàn trả cho khách:</span>
+              <span className="text-xs font-bold text-rose-300 block">Tiền hoàn dự kiến (theo giá thực trả sau KM):</span>
               <span className="text-[11px] text-slate-400">
                 {refundMethod === 'CASH'
-                  ? 'Hệ thống sẽ tự động trừ vào quỹ tiền mặt Ca POS đang mở'
-                  : 'Hoàn trả qua chuyển khoản ngân hàng (không trừ két tiền mặt)'}
+                  ? 'Hệ thống tự động trừ quỹ tiền mặt Ca POS đang mở. Nếu khách đã dùng phiếu đổi điểm từ đơn này, phần ưu đãi tương ứng sẽ được khấu trừ khi xác nhận.'
+                  : 'Hoàn trả qua chuyển khoản ngân hàng (không trừ két). Nếu khách đã dùng phiếu đổi điểm từ đơn này, phần ưu đãi tương ứng sẽ được khấu trừ khi xác nhận.'}
               </span>
             </div>
             <span className="text-xl font-black font-mono text-rose-400">

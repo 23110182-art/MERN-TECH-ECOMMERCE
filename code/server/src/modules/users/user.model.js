@@ -6,6 +6,7 @@ const { Schema } = mongoose;
 export const USER_ROLES = {
   CUSTOMER: 'CUSTOMER',
   STAFF: 'STAFF',
+  SHIPPER: 'SHIPPER',
   BRANCH_MANAGER: 'BRANCH_MANAGER',
   SUPER_ADMIN: 'SUPER_ADMIN'
 };
@@ -46,12 +47,12 @@ const userSchema = new Schema(
       ref: 'Branch',
       validate: {
         validator: function (value) {
-          if (this.role === USER_ROLES.STAFF || this.role === USER_ROLES.BRANCH_MANAGER) {
+          if ([USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SHIPPER].includes(this.role)) {
             return value != null;
           }
           return true;
         },
-        message: 'Chi nhánh là bắt buộc đối với nhân viên (STAFF) và quản lý chi nhánh (BRANCH_MANAGER)'
+        message: 'Chi nhánh là bắt buộc đối với nhân sự chi nhánh'
       }
     },
         isActive: {

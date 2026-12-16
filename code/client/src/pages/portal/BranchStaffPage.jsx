@@ -189,7 +189,7 @@ export const BranchStaffPage = () => {
   const filteredStaff = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return staffList.filter((u) => {
-      const matchRole = u.role === 'STAFF' || u.role === 'BRANCH_MANAGER';
+      const matchRole = ['STAFF', 'SHIPPER', 'BRANCH_MANAGER'].includes(u.role);
       const matchStatus =
         statusFilter === 'ALL' ||
         (statusFilter === 'ACTIVE' && u.isActive) ||
@@ -327,7 +327,7 @@ export const BranchStaffPage = () => {
             className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-lg shadow-blue-600/20 cursor-pointer"
           >
             <UserPlus className="w-3.5 h-3.5" />
-            <span>Thêm nhân viên (STAFF)</span>
+            <span>Thêm nhân sự (STAFF / SHIPPER)</span>
           </button>
 
           <button
@@ -844,7 +844,7 @@ export const BranchStaffPage = () => {
               </thead>
               <tbody className="divide-y divide-slate-800/70">
                 {filteredStaff.map((member) => {
-                  const canManageRow = isSuperAdmin || member.role === 'STAFF';
+                  const canManageRow = isSuperAdmin || ['STAFF', 'SHIPPER'].includes(member.role);
                   const matchedRankRow =
                     ranking.find((r) => String(r.staffId) === String(member._id)) || {
                       ...member,

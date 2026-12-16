@@ -38,6 +38,7 @@ import {
 import categoryService from '../features/categories/services/categoryService.js';
 import productService from '../features/products/services/productService.js';
 import ErrorBoundary from '../components/common/ErrorBoundary.jsx';
+import { getSelectedBranchId, saveSelectedBranch } from '../utils/selectedBranch.js';
 
 export const StorefrontLayout = () => {
   const navigate = useNavigate();
@@ -243,18 +244,8 @@ export const StorefrontLayout = () => {
       );
       setBranches(retailBranches);
       if (retailBranches.length > 0) {
-        let initialBranch = retailBranches[0];
-        try {
-          const saved = localStorage.getItem('techone_selected_branch');
-          if (saved) {
-            const parsed = saved.startsWith('{') ? JSON.parse(saved) : { _id: saved };
-            const found = retailBranches.find((b) => b._id === parsed._id);
-            if (found) initialBranch = found;
-          }
-        } catch {
-          // ignore
-        }
-        setSelectedBranch(initialBranch);
+        const savedId = getSelectedBranchId();
+        setSelectedBranch(retailBranches.find((branch) => branch._id === savedId) || retailBranches[0]);
       }
       setCategories(catList);
     };
@@ -343,7 +334,7 @@ export const StorefrontLayout = () => {
     setSelectedBranch(branch);
     setIsBranchDropdownOpen(false);
     try {
-      localStorage.setItem('techone_selected_branch', JSON.stringify(branch));
+      saveSelectedBranch(branch);
       window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: branch }));
     } catch {
       // ignore
@@ -704,9 +695,17 @@ export const StorefrontLayout = () => {
                         <span>Đơn hàng của tôi</span>
                       </Link>
 
+                      {authUser.role === 'CUSTOMER' && <Link
+                        to="/account/loyalty"
+                        onClick={() => setIsUserDropdownOpen(false)}
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Package className="w-4 h-4 text-blue-600" />
+                        <span>Điểm và phần thưởng</span>
+                      </Link>}
                       {authUser.role !== 'CUSTOMER' && (
                         <Link
-                          to={authUser.role === 'SUPER_ADMIN' ? '/portal/admin/products' : '/portal/pos'}
+                          to={authUser.role === 'SHIPPER' ? '/portal/delivery' : '/portal'}
                           onClick={() => setIsUserDropdownOpen(false)}
                           className="flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-50 text-slate-700 font-semibold transition-colors"
                         >

@@ -32,23 +32,13 @@ import { clearCart } from '../../store/slices/cartSlice.js';
 import { branchService } from '../../features/branches/services/branchService.js';
 import { cartService } from '../../features/cart/services/cartService.js';
 import { orderService } from '../../features/orders/services/orderService.js';
+import { loyaltyService } from '../../features/loyalty/services/loyaltyService.js';
 import { toB2cCheckoutPayload } from '../../features/orders/services/orderAdapter.js';
+import { usePromotionQuote } from '../../features/promotions/hooks/usePromotionQuote.js';
+import PromotionField from '../../features/promotions/components/PromotionField.jsx';
+import { getSelectedBranchId, saveSelectedBranch } from '../../utils/selectedBranch.js';
 import inventoryService from '../../features/inventory/services/inventoryService.js';
 import { userService } from '../../features/users/services/userService.js';
-
-const getSavedBranchId = () => {
-  try {
-    const raw = localStorage.getItem('techone_selected_branch') || '';
-    if (!raw) return '';
-    if (raw.startsWith('{')) {
-      const parsed = JSON.parse(raw);
-      return parsed?._id || '';
-    }
-    return raw;
-  } catch {
-    return '';
-  }
-};
 
 export const CheckoutPage = () => {
   const dispatch = useDispatch();
@@ -56,7 +46,7 @@ export const CheckoutPage = () => {
   const [searchParams] = useSearchParams();
 
   const urlMode = searchParams.get('mode');
-  const urlBranchId = searchParams.get('branchId') || getSavedBranchId();
+  const urlBranchId = searchParams.get('branchId') || getSelectedBranchId();
 
   const { items, totalAmount, totalQuantity } = useSelector((state) => state.cart);
   const authUser = useSelector((state) => state.auth?.user);
@@ -113,6 +103,30 @@ export const CheckoutPage = () => {
   const [address, setAddress] = useState(authUser?.address || '');
   const [note, setNote] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('VNPAY');
+  const promotion = usePromotionQuote({ items, branchId: selectedBranchId, phone });
+  const checkoutTotal = promotion.quote?.totalAmount ?? totalAmount;
+  const [loyaltyProgram, setLoyaltyProgram] = useState(null);
+
+  useEffect(() => {
+    if (authUser?.role !== 'CUSTOMER') return undefined;
+    let active = true;
+    loyaltyService
+      .getPublicProgram()
+      .then((program) => {
+        if (active) setLoyaltyProgram(program);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [authUser?.role]);
+
+  const estimatedLoyaltyPoints = useMemo(() => {
+    if (authUser?.role !== 'CUSTOMER') return 0;
+    if (!loyaltyProgram?.enabled || !loyaltyProgram?.spendPerPoint) return 0;
+    if (checkoutTotal < Number(loyaltyProgram.minOrderAmount || 0)) return 0;
+    return Math.floor(checkoutTotal / Number(loyaltyProgram.spendPerPoint));
+  }, [authUser?.role, loyaltyProgram, checkoutTotal]);
 
   // UI state
   const [loading, setLoading] = useState(false);
@@ -324,15 +338,9 @@ export const CheckoutPage = () => {
 
   const handleSelectBranch = (branchId) => {
     setSelectedBranchId(branchId);
-    const branchObj = branches.find((b) => b._id === branchId);
-    try {
-      localStorage.setItem('techone_selected_branch', branchObj ? JSON.stringify(branchObj) : branchId);
-      if (branchObj) {
-        window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: branchObj }));
-      }
-    } catch {
-      // ignore
-    }
+    const branch = branches.find((entry) => entry._id === branchId);
+    saveSelectedBranch(branch);
+    if (branch) window.dispatchEvent(new CustomEvent('techone-branch-changed', { detail: branch }));
   };
 
   const formatPrice = (val) => {
@@ -345,6 +353,7 @@ export const CheckoutPage = () => {
   const handleCheckoutSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    if (promotion.loading || (promotion.couponCode && promotion.error)) return;
 
     if (items.length === 0) {
       setError('Giỏ hàng của bạn đang trống, vui lòng chọn sản phẩm trước khi thanh toán.');
@@ -398,11 +407,13 @@ export const CheckoutPage = () => {
             : {})
         }
       );
+      if (promotion.couponCode) payload.couponCode = promotion.couponCode;
+      payload.expectedTotal = checkoutTotal;
 
       const createdOrder = await orderService.createB2cOrder(payload);
 
       // Nếu chọn thanh toán VNPAY
-      if (paymentMethod === 'VNPAY') {
+      if (paymentMethod === 'VNPAY' && Number(createdOrder.totalAmount) > 0) {
         try {
           const vnpayRes = await orderService.createVnpayUrl(createdOrder._id || createdOrder.id);
           if (vnpayRes?.paymentUrl) {
@@ -411,8 +422,11 @@ export const CheckoutPage = () => {
             return;
           }
         } catch (vnpayErr) {
-          console.warn('Lỗi tạo URL thanh toán VNPay, chuyển hướng trang thành công:', vnpayErr);
+          console.warn('Lỗi tạo URL thanh toán VNPay:', vnpayErr);
         }
+        dispatch(clearCart());
+        navigate('/checkout/success?error=payment_link_unavailable', { state: { order: createdOrder } });
+        return;
       }
 
       // Thanh toán tiền mặt (CASH) hoặc fallback
@@ -421,6 +435,7 @@ export const CheckoutPage = () => {
         state: { order: createdOrder }
       });
     } catch (err) {
+      if ([409, 400].includes(err.statusCode || err.response?.status)) promotion.refreshQuote();
       setError(
         err?.response?.data?.error?.message ||
           err?.response?.data?.message ||
@@ -563,6 +578,30 @@ export const CheckoutPage = () => {
                   </div>
                 </button>
               </div>
+
+              {/* Chi nhánh xuất hàng khi chọn Giao tận nơi */}
+              {deliveryType === 'DELIVERY' && sortedBranches.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-700">
+                    Chi nhánh xuất kho giao hàng
+                  </label>
+                  <select
+                    value={selectedBranchId}
+                    onChange={(e) => handleSelectBranch(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500"
+                  >
+                    {sortedBranches.map((b) => (
+                      <option key={b._id} value={b._id}>
+                        {b.name || b.branchName} — {b.address}
+                        {b.distanceKm !== null ? ` (${formatDistance(b.distanceKm)})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[11px] text-slate-500">
+                    Hệ thống kiểm tra tồn kho và áp dụng khuyến mãi theo chi nhánh xuất hàng đã chọn.
+                  </p>
+                </div>
+              )}
 
               {/* Chi nhánh nhận máy (Khi chọn Click & Collect) */}
               {deliveryType === 'CLICK_COLLECT' && (
@@ -1023,12 +1062,18 @@ export const CheckoutPage = () => {
                 ))}
               </div>
 
+              <PromotionField {...promotion} checkoutDisabled={loading} />
+
               {/* Calculation Summary */}
               <div className="space-y-2.5 pt-4 border-t border-slate-100 text-xs text-slate-600">
                 <div className="flex justify-between">
                   <span>Tạm tính:</span>
-                  <span className="font-bold text-slate-900">{formatPrice(totalAmount)}</span>
+                  <span className="font-bold text-slate-900">{formatPrice(promotion.quote?.subtotal ?? totalAmount)}</span>
                 </div>
+                {promotion.quote?.discountAmount > 0 && <div className="flex justify-between">
+                  <span>Ưu đãi</span>
+                  <span className="font-semibold text-emerald-700">−{formatPrice(promotion.quote.discountAmount)}</span>
+                </div>}
                 <div className="flex justify-between">
                   <span>Phí giao hàng:</span>
                   <span className="font-bold text-emerald-600">Miễn phí toàn quốc</span>
@@ -1040,15 +1085,21 @@ export const CheckoutPage = () => {
                 <div className="pt-3 border-t border-slate-100 flex justify-between items-baseline">
                   <span className="text-sm font-bold text-slate-900">Tổng thanh toán:</span>
                   <span className="text-2xl font-black text-blue-600">
-                    {formatPrice(totalAmount)}
+                    {formatPrice(checkoutTotal)}
                   </span>
                 </div>
+                {estimatedLoyaltyPoints > 0 && (
+                  <div className="flex items-center justify-between rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800">
+                    <span className="font-semibold">Điểm thưởng TechOne dự kiến:</span>
+                    <span className="font-bold">+{estimatedLoyaltyPoints.toLocaleString('vi-VN')} điểm</span>
+                  </div>
+                )}
               </div>
 
               {/* Submit Button */}
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || promotion.loading || Boolean(promotion.couponCode && promotion.error)}
                 className="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm uppercase tracking-wider transition-all cursor-pointer shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 disabled:opacity-60"
               >
                 {loading ? (
@@ -1083,12 +1134,12 @@ export const CheckoutPage = () => {
           </div>
         </div>
       </form>
-
       <BranchMapModal
         isOpen={Boolean(activeMapBranch)}
-        onClose={() => setActiveMapBranch(null)}
         branch={activeMapBranch}
         userCoords={userCoords}
+        onClose={() => setActiveMapBranch(null)}
+        onSelectBranch={(branch) => handleSelectBranch(branch._id)}
       />
     </div>
   );

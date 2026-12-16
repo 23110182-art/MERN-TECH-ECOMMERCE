@@ -49,6 +49,8 @@ import PosReturnOrdersModal from '../../features/pos/components/PosReturnOrdersM
 import CrossSellStrip from '../../features/pos/components/CrossSellStrip';
 import posShiftService from '../../features/pos/services/posShiftService';
 import { toPosCheckoutPayload } from '../../features/orders/services/orderAdapter';
+import { usePromotionQuote } from '../../features/promotions/hooks/usePromotionQuote.js';
+import PromotionField from '../../features/promotions/components/PromotionField.jsx';
 
 export const PosPage = () => {
   const dispatch = useDispatch();
@@ -74,6 +76,21 @@ export const PosPage = () => {
   const activeOrderId = useSelector(selectActiveOrderId);
   const totals = useSelector(selectPosCartTotals);
   const missingSerialCount = useSelector(selectMissingSerialsCount);
+  const supportsPromotions = !cart.sourceOrderId && cart.tabMode !== 'EXCHANGE_RETURN';
+  const promotion = usePromotionQuote({
+    items: cart.items,
+    branchId: activeBranchId,
+    channel: 'POS',
+    phone: cart.customerInfo?.phone,
+    enabled: supportsPromotions,
+    contextKey: activeOrderId
+  });
+  const promoConflict = supportsPromotions && totals.discount > 0 && Boolean(promotion.quote?.applied);
+  const payable = supportsPromotions && promotion.quote
+    ? Math.max(0, promotion.quote.totalAmount - totals.discount)
+    : totals.total;
+  const payableNow = supportsPromotions ? payable : totals.amountDue;
+  const changeDue = totals.customerPaid > 0 && payableNow > 0 ? totals.customerPaid - payableNow : 0;
 
   const { playSuccessBeep, playErrorBeep } = usePosAudio();
 
@@ -357,6 +374,11 @@ export const PosPage = () => {
       .then((ord) => {
         if (ignore || !ord?._id) return;
         if (pickupOrderId) {
+          if (ord.paymentMethod === 'VNPAY' && ord.paymentStatus !== 'PAID') {
+            setScanNotification({ type: 'error', message: 'Đơn đang chờ xác nhận VNPay. Hãy kiểm tra lại thanh toán trước khi bàn giao.' });
+            setSearchParams({}, { replace: true });
+            return;
+          }
           const enrichedItems = enrichOrderItemsFromCatalog(ord.items, products);
           dispatch(loadPickupOrderAsTab({ order: ord, enrichedItems }));
           setScanNotification({
@@ -429,9 +451,15 @@ export const PosPage = () => {
       return;
     }
 
+    if (supportsPromotions && (promotion.loading || (promotion.couponCode && promotion.error) || promoConflict)) {
+      setScanNotification({ type: 'error', message: promoConflict ? 'Hãy bỏ chiết khấu nhập tay để dùng ưu đãi.' : promotion.error || 'Đang kiểm tra ưu đãi.' });
+      return;
+    }
     setIsCheckingOut(true);
     try {
       const payload = toPosCheckoutPayload(cart, activeBranchId);
+      if (supportsPromotions && promotion.couponCode) payload.couponCode = promotion.couponCode;
+      if (supportsPromotions) payload.expectedTotal = payable;
 
       if (isExchangeTab) {
         const res = await orderService.posExchangeOrder(cart.sourceOrderId, {
@@ -499,18 +527,20 @@ export const PosPage = () => {
       playSuccessBeep();
 
       const resolvedOrderCode = res?.orderCode || res?.data?.orderCode;
+      const actualTotal = res?.totalAmount ?? payable;
+      const actualDue = actualTotal - totals.prepaidAmount;
       setCompletedOrder({
         orderCode: resolvedOrderCode,
         createdAt: res?.completedAt || res?.createdAt || res?.data?.completedAt || res?.data?.createdAt || new Date().toISOString(),
         items: cart.items,
         subtotal: totals.subtotal,
-        discount: totals.discount,
+        discount: res?.discountAmount ?? totals.discount,
         tax: totals.tax,
-        total: totals.total,
+        total: actualTotal,
         prepaidAmount: totals.prepaidAmount,
-        amountDue: totals.amountDue,
+        amountDue: actualDue,
         customerPaid: totals.customerPaid,
-        change: totals.change,
+        change: totals.customerPaid > 0 && actualDue > 0 ? totals.customerPaid - actualDue : 0,
         paymentMethod: cart.paymentMethod,
         customerInfo: cart.customerInfo
       });
@@ -525,7 +555,9 @@ export const PosPage = () => {
       // Tải lại danh mục tồn kho & Serial khả dụng sau khi thanh toán thành công
       loadPosCatalog();
       reloadShift();
+      promotion.setCouponCode('');
     } catch (err) {
+      if (supportsPromotions && [409, 400].includes(err.statusCode || err.response?.status)) promotion.refreshQuote();
       playErrorBeep();
       setScanNotification({
         type: 'error',
@@ -732,19 +764,24 @@ export const PosPage = () => {
 
           {/* Checkout Panel (w-full md:w-80 lg:w-88) */}
           <PosCheckoutPanel
+            promotionField={supportsPromotions && <div className="space-y-2">
+              <PromotionField key={activeOrderId} {...promotion} dark checkoutDisabled={isCheckingOut} />
+              {promoConflict && <p role="alert" className="text-sm text-amber-300">Hãy bỏ chiết khấu nhập tay để dùng ưu đãi đang áp dụng.</p>}
+            </div>}
             customerInfo={cart.customerInfo}
             onUpdateCustomer={(info) => dispatch(setCustomerInfo(info))}
             subtotal={totals.subtotal}
             discount={totals.discount}
+            isDiscountLocked={Boolean(cart.sourceOrderId)}
             tax={totals.tax}
-            total={totals.total}
+            total={payable}
             prepaidAmount={totals.prepaidAmount}
             returnCredit={totals.returnCredit}
             tabMode={cart.tabMode}
             hasReturnSelected={(cart.returnItems || []).some((it) => Number(it.returnQty || 0) > 0)}
-            amountDue={totals.amountDue}
+            amountDue={payableNow}
             customerPaid={totals.customerPaid}
-            change={totals.change}
+            change={changeDue}
             onUpdateDiscount={(d) => dispatch(setDiscount(d))}
             onUpdateCustomerPaid={(p) => dispatch(setCustomerPaid(p))}
             paymentMethod={cart.paymentMethod}

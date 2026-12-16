@@ -6,21 +6,23 @@ import { WorkSchedule } from '../roster/workSchedule.model.js';
 import { AppError } from '../../utils/appError.js';
 import { AuditLogService } from '../audit/auditLog.service.js';
 import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
+import { DeliveryService } from '../delivery/delivery.service.js';
 
 const BRANCH_POPULATE_FIELDS = 'name branchCode address phone isHeadquarter';
+const BRANCH_MANAGED_ROLES = [USER_ROLES.STAFF, USER_ROLES.SHIPPER];
 
 export class UserService {
   /**
-   * Guard DRY: Đảm bảo BRANCH_MANAGER chỉ thao tác được lên STAFF thuộc đúng chi nhánh mình
+   * Guard DRY: Đảm bảo BRANCH_MANAGER chỉ thao tác được lên STAFF/SHIPPER thuộc đúng chi nhánh mình
    */
   static assertManagerStaffScope(targetUser, currentUser) {
     if (!currentUser || currentUser.role !== USER_ROLES.BRANCH_MANAGER) {
       return;
     }
 
-    if (targetUser.role !== USER_ROLES.STAFF) {
+    if (!BRANCH_MANAGED_ROLES.includes(targetUser.role)) {
       throw new AppError(
-        'Quản lý chi nhánh chỉ được phép quản lý tài khoản nhân viên (STAFF)',
+        'Quản lý chi nhánh chỉ được phép quản lý tài khoản nhân viên (STAFF) và giao hàng (SHIPPER)',
         403,
         'FORBIDDEN'
       );
@@ -119,9 +121,9 @@ export class UserService {
 
     // 0. Kiểm tra quyền của người thực hiện
     if (currentUser && currentUser.role === USER_ROLES.BRANCH_MANAGER) {
-      if (role !== USER_ROLES.STAFF) {
+      if (!BRANCH_MANAGED_ROLES.includes(role)) {
         throw new AppError(
-          'Quản lý chi nhánh chỉ được phép khởi tạo tài khoản nhân viên (STAFF)',
+          'Quản lý chi nhánh chỉ được phép khởi tạo tài khoản nhân viên (STAFF) hoặc giao hàng (SHIPPER)',
           403,
           'FORBIDDEN'
         );
@@ -157,10 +159,10 @@ export class UserService {
     }
 
     // 2. Kiểm tra ràng buộc chi nhánh nếu là nhân sự
-    if (role === USER_ROLES.STAFF || role === USER_ROLES.BRANCH_MANAGER) {
+    if ([USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SHIPPER].includes(role)) {
       if (!branchId) {
         throw new AppError(
-          'Chi nhánh là bắt buộc đối với nhân viên (STAFF) và quản lý chi nhánh (BRANCH_MANAGER)',
+          'Chi nhánh là bắt buộc đối với nhân sự chi nhánh',
           400,
           'BRANCH_REQUIRED'
         );
@@ -222,9 +224,9 @@ export class UserService {
     }
 
     if (currentUser?.role === USER_ROLES.BRANCH_MANAGER) {
-      if (payload.role && payload.role !== USER_ROLES.STAFF) {
+      if (payload.role && !BRANCH_MANAGED_ROLES.includes(payload.role)) {
         throw new AppError(
-          'Quản lý chi nhánh không có quyền thay đổi vai trò nhân viên',
+          'Quản lý chi nhánh chỉ được phân vai trò STAFF hoặc SHIPPER',
           403,
           'FORBIDDEN'
         );
@@ -236,6 +238,25 @@ export class UserService {
           'Không thể chuyển nhân viên sang chi nhánh khác',
           403,
           'CROSS_BRANCH_FORBIDDEN'
+        );
+      }
+    }
+
+    // Bảo vệ vận đơn & COD khi khóa, đổi vai trò hoặc chuyển chi nhánh Shipper
+    if (user.role === USER_ROLES.SHIPPER) {
+      const deactivating = payload.isActive === false;
+      const leavingShipperRole = payload.role && payload.role !== USER_ROLES.SHIPPER;
+      const changingBranch =
+        payload.branchId !== undefined &&
+        String(payload.branchId || '') !== String(user.branchId || '');
+      if (
+        (deactivating || leavingShipperRole || changingBranch) &&
+        (await DeliveryService.hasBlockingWorkForShipper(user._id))
+      ) {
+        throw new AppError(
+          'Shipper đang có vận đơn chưa hoàn tất hoặc tiền COD chưa nộp. Hãy thu hồi/điều phối lại và đối soát COD trước khi thay đổi tài khoản.',
+          409,
+          'SHIPPER_HAS_ACTIVE_DELIVERIES'
         );
       }
     }
@@ -319,11 +340,11 @@ export class UserService {
 
     // Kiểm tra ràng buộc chi nhánh nếu role là nhân sự
     if (
-      (user.role === USER_ROLES.STAFF || user.role === USER_ROLES.BRANCH_MANAGER) &&
+      [USER_ROLES.STAFF, USER_ROLES.BRANCH_MANAGER, USER_ROLES.SHIPPER].includes(user.role) &&
       !user.branchId
     ) {
       throw new AppError(
-        'Chi nhánh là bắt buộc đối với nhân viên (STAFF) và quản lý chi nhánh (BRANCH_MANAGER). Vui lòng chọn chi nhánh công tác trước.',
+        'Chi nhánh là bắt buộc đối với nhân sự chi nhánh. Vui lòng chọn chi nhánh công tác trước.',
         400,
         'BRANCH_REQUIRED'
       );
@@ -377,8 +398,8 @@ export class UserService {
     }
 
     if (payload.role && payload.role !== oldRole) {
-      AuditLogService.record({
-        actor: currentUser,
+      await AuditLogService.record({
+        actor: currentUser || undefined,
         action: AUDIT_ACTIONS.USER_ROLE_CHANGE,
         target: {
           model: 'User',
@@ -425,6 +446,18 @@ export class UserService {
       );
     }
 
+    if (
+      isActive === false &&
+      user.role === USER_ROLES.SHIPPER &&
+      (await DeliveryService.hasBlockingWorkForShipper(user._id))
+    ) {
+      throw new AppError(
+        'Shipper đang có vận đơn chưa hoàn tất hoặc tiền COD chưa nộp. Hãy thu hồi/điều phối lại và đối soát COD trước khi khóa tài khoản.',
+        409,
+        'SHIPPER_HAS_ACTIVE_DELIVERIES'
+      );
+    }
+
     user.isActive = isActive;
     await user.save();
 
@@ -433,8 +466,8 @@ export class UserService {
       await Session.deleteMany({ userId: user._id });
     }
 
-    AuditLogService.record({
-      actor: currentUser,
+    await AuditLogService.record({
+      actor: currentUser || undefined,
       action: AUDIT_ACTIONS.USER_STATUS_TOGGLE,
       target: {
         model: 'User',
@@ -464,6 +497,17 @@ export class UserService {
     const user = await User.findById(id);
     if (!user) {
       throw new AppError('Không tìm thấy tài khoản người dùng', 404, 'USER_NOT_FOUND');
+    }
+
+    if (
+      user.role === USER_ROLES.SHIPPER &&
+      (await DeliveryService.hasBlockingWorkForShipper(user._id))
+    ) {
+      throw new AppError(
+        'Shipper đang có vận đơn chưa hoàn tất hoặc tiền COD chưa nộp. Không thể vô hiệu hóa tài khoản lúc này.',
+        409,
+        'SHIPPER_HAS_ACTIVE_DELIVERIES'
+      );
     }
 
     user.isActive = false;

@@ -31,6 +31,11 @@ import procurementRoutes from './modules/procurement/procurement.routes.js';
 import financeRoutes from './modules/finance/finance.routes.js';
 import cartRoutes from './modules/cart/cart.routes.js';
 import reviewRoutes from './modules/reviews/review.routes.js';
+import deliveryRoutes from './modules/delivery/delivery.routes.js';
+import promotionRoutes from './modules/promotions/promotion.routes.js';
+import loyaltyRoutes from './modules/loyalty/loyalty.routes.js';
+import cashflowRoutes from './modules/accounting/cashflow.routes.js';
+import { auditMutation } from './modules/audit/auditMutation.middleware.js';
 
 const app = express();
 
@@ -75,6 +80,7 @@ app.get(`${env.API_PREFIX}/health`, (req, res) => {
 });
 
 // Mount Module Routes
+app.use(env.API_PREFIX, auditMutation);
 app.use(`${env.API_PREFIX}/auth`, authRoutes);
 app.use(`${env.API_PREFIX}/branches`, branchRoutes);
 app.use(`${env.API_PREFIX}/categories`, categoryRoutes);
@@ -96,6 +102,10 @@ app.use(`${env.API_PREFIX}/hq`, hqRoutes);
 app.use(`${env.API_PREFIX}/procurement`, procurementRoutes);
 app.use(`${env.API_PREFIX}/cart`, cartRoutes);
 app.use(`${env.API_PREFIX}/reviews`, reviewRoutes);
+app.use(`${env.API_PREFIX}/deliveries`, deliveryRoutes);
+app.use(`${env.API_PREFIX}/promotions`, promotionRoutes);
+app.use(`${env.API_PREFIX}/loyalty`, loyaltyRoutes);
+app.use(`${env.API_PREFIX}/cashflow`, cashflowRoutes);
 
 // Internal routes for integration testing RBAC and data scoping
 app.get(`${env.API_PREFIX}/test/admin-only`, protect, authorize('SUPER_ADMIN'), (req, res) => {

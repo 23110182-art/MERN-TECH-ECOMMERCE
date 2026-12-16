@@ -1,4 +1,5 @@
 import { Fragment, useState, useEffect, useCallback } from 'react';
+import { useSelector } from 'react-redux';
 import {
   ShieldAlert,
   Search,
@@ -46,20 +47,52 @@ const ACTION_LABELS = {
   APPROVAL_REQUEST_REJECT: 'Từ chối yêu cầu',
   APPROVAL_REQUEST_CANCEL: 'Hủy yêu cầu phê duyệt',
   ORDER_POS_CHECKOUT: 'Thanh toán tại quầy',
+  ORDER_ONLINE_CREATE: 'Tạo đơn online',
+  ORDER_PAYMENT_UPDATE: 'Cập nhật thanh toán online',
+  ORDER_DISPATCH: 'Đóng gói đơn hàng',
+  ORDER_COMPLETE: 'Hoàn tất bàn giao',
   ORDER_CANCEL: 'Hủy đơn hàng',
   ORDER_VOID: 'Hủy giao dịch đơn hàng',
-  ORDER_ALLOCATE: 'Phân bổ đơn hàng',
-  ORDER_DISPATCH: 'Bàn giao giao vận',
-  ORDER_COMPLETE: 'Hoàn tất đơn hàng',
   ORDER_RETURN: 'Trả hàng & Hoàn tiền',
+  ORDER_EXCHANGE_SKU: 'Đổi SKU tại quầy',
+  DELIVERY_ASSIGN: 'Phân công giao hàng',
+  DELIVERY_START: 'Bắt đầu giao hàng',
+  DELIVERY_FAIL: 'Giao hàng thất bại / Thu hồi',
+  DELIVERY_CONFIRM: 'Xác nhận giao thành công',
+  DELIVERY_RETURN: 'Nhận hàng hoàn về',
+  DELIVERY_COD_REMIT: 'Đối soát COD',
   SETTLEMENT_PAYMENT: 'Thanh toán đối soát chuỗi',
-  SETTLEMENT_DISCREPANCY_REPORT: 'Báo cáo lệch đối soát',
-  SETTLEMENT_DISCREPANCY_RESOLVE: 'Xử lý lệch đối soát',
+  CASHFLOW_SAFE_DEPOSIT: 'Nộp két sắt ra ngân hàng',
+  PROMOTION_CREATE: 'Tạo ưu đãi',
+  PROMOTION_UPDATE: 'Cập nhật ưu đãi',
+  PROMOTION_DELETE: 'Xóa ưu đãi nháp',
+  LOYALTY_PROGRAM_UPDATE: 'Cập nhật chính sách điểm',
+  LOYALTY_REWARD_UPSERT: 'Cập nhật phần thưởng',
+  LOYALTY_MANUAL_ADJUST: 'Điều chỉnh điểm thủ công',
+  LOYALTY_VOUCHER_SUSPEND: 'Thu hồi / Mở khóa mã đổi điểm',
+  APPROVAL_APPROVE: 'Phê duyệt yêu cầu',
+  APPROVAL_REJECT: 'Từ chối yêu cầu',
+  STOCKTAKE_APPLY: 'Cân bằng kiểm kho',
+  RMA_CREATE: 'Tạo phiếu RMA',
+  RMA_UPDATE: 'Cập nhật phiếu RMA',
+  COMPLAINT_CREATE: 'Tạo khiếu nại',
+  COMPLAINT_UPDATE: 'Xử lý khiếu nại',
+  ROSTER_ASSIGN: 'Phân công lịch ca',
+  PO_CREATE: 'Tạo phiếu đặt hàng nhà cung cấp',
+  PO_RECEIVE: 'Nhận hàng từ nhà cung cấp',
+  PO_PAYMENT: 'Thanh toán nhà cung cấp',
+  VENDOR_CREATE: 'Tạo nhà cung cấp',
+  EXPENSE_CREATE: 'Tạo phiếu OPEX',
+  EXPENSE_REVIEW: 'Duyệt phiếu OPEX',
+  COMMISSION_RULE_CHANGE: 'Thay đổi quy tắc hoa hồng',
   USER_ROLE_CHANGE: 'Thay đổi quyền nhân sự',
   USER_STATUS_TOGGLE: 'Khóa / Mở tài khoản',
-  COMPLAINT_CREATE: 'Tạo khiếu nại',
+  AUTH_LOGIN_FAILED: 'Đăng nhập thất bại',
+  API_MUTATION: 'Thao tác cập nhật qua API',
+  ORDER_ALLOCATE: 'Phân bổ đơn hàng',
+  SETTLEMENT_DISCREPANCY_REPORT: 'Báo cáo lệch đối soát',
+  SETTLEMENT_DISCREPANCY_RESOLVE: 'Xử lý lệch đối soát',
   COMPLAINT_RESOLVE: 'Giải quyết khiếu nại',
-  ROSTER_ASSIGN: 'Phân công lịch ca',
   ROSTER_SWAP_REVIEW: 'Duyệt đổi ca',
   ROSTER_PROXY_CHECKIN: 'Chấm công hộ vào ca',
   ROSTER_PROXY_CHECKOUT: 'Chấm công hộ ra ca',
@@ -69,19 +102,15 @@ const ACTION_LABELS = {
   BRANCH_UPDATE: 'Cập nhật chi nhánh',
   PRODUCT_PRICE_CHANGE: 'Thay đổi giá sản phẩm',
   VENDOR_UPSERT: 'Tạo / cập nhật nhà cung cấp',
-  PO_CREATE: 'Tạo phiếu đặt hàng nhà cung cấp',
-  PO_RECEIVE: 'Nhận hàng từ nhà cung cấp',
   VENDOR_PAYMENT: 'Thanh toán nhà cung cấp',
   INVENTORY_THRESHOLD_UPDATE: 'Cập nhật ngưỡng tồn kho',
   DEAD_STOCK_REBALANCE: 'Điều phối hàng tồn lâu',
-  EXPENSE_CREATE: 'Tạo phiếu OPEX',
-  EXPENSE_REVIEW: 'Duyệt phiếu OPEX',
-  COMMISSION_RULE_CHANGE: 'Thay đổi quy tắc hoa hồng',
-  AUTH_LOGIN_SUCCESS: 'Đăng nhập thành công (nhân sự)',
-  AUTH_LOGIN_FAILED: 'Đăng nhập thất bại'
+  AUTH_LOGIN_SUCCESS: 'Đăng nhập thành công (nhân sự)'
 };
 
 export const AuditTrailPage = () => {
+  const authUser = useSelector((state) => state.auth?.user);
+  const isSuperAdmin = authUser?.role === 'SUPER_ADMIN';
   const [logs, setLogs] = useState([]);
   const [stats, setStats] = useState({
     totalToday: 0,
@@ -211,7 +240,7 @@ export const AuditTrailPage = () => {
       const filters = {};
       if (selectedAction !== 'ALL') filters.action = selectedAction;
       if (selectedSeverity !== 'ALL') filters.severity = selectedSeverity;
-      if (selectedBranchId !== 'ALL') filters.branchId = selectedBranchId;
+      if (isSuperAdmin && selectedBranchId !== 'ALL') filters.branchId = selectedBranchId;
       if (search.trim()) filters.search = search.trim();
       if (startDate) filters.startDate = startDate;
       if (endDate) filters.endDate = endDate;
@@ -235,7 +264,7 @@ export const AuditTrailPage = () => {
         return `"${safeText.replace(/"/g, '""')}"`;
       };
       const rows = exportLogs.map((l) => [
-        new Date(l.timestamp).toLocaleString('vi-VN'),
+        new Date(l.timestamp).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }),
         l.actor?.fullName,
         l.actor?.email,
         l.actor?.role,
@@ -340,7 +369,7 @@ export const AuditTrailPage = () => {
             </div>
           </div>
           <div className="text-2xl font-black font-mono text-blue-400">
-            {stats.totalToday}
+            {stats.totalToday ?? 0}
           </div>
           <p className="text-[11px] text-slate-400 mt-1 truncate">Sự kiện nhạy cảm được ghi nhận</p>
         </div>
@@ -428,24 +457,26 @@ export const AuditTrailPage = () => {
             </div>
 
             {/* Filter Dropdowns */}
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              {/* Branch Filter */}
-              <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
-                <Store className="w-3.5 h-3.5 text-blue-400" />
-                <span className="text-slate-400">Chi nhánh người thao tác:</span>
-                <select
-                  value={selectedBranchId}
-                  onChange={(e) => handleFilterBranch(e.target.value)}
-                  className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer font-semibold"
-                >
-                  <option value="ALL" className="bg-slate-900">Tất cả chi nhánh</option>
-                  {branches.map((b) => (
-                    <option key={b._id} value={b._id} className="bg-slate-900">
-                      {b.branchName || b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Branch Filter (Chỉ mở cho SUPER_ADMIN; BRANCH_MANAGER tự động khóa chi nhánh) */}
+              {isSuperAdmin && (
+                <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">
+                  <Store className="w-3.5 h-3.5 text-blue-400" />
+                  <span className="text-slate-400">Chi nhánh:</span>
+                  <select
+                    value={selectedBranchId}
+                    onChange={(e) => handleFilterBranch(e.target.value)}
+                    className="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer font-semibold"
+                  >
+                    <option value="ALL" className="bg-slate-900">Tất cả chi nhánh</option>
+                    {branches.map((b) => (
+                      <option key={b._id} value={b._id} className="bg-slate-900">
+                        {b.branchName || b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Action Filter */}
               <div className="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700 text-xs">

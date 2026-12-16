@@ -14,6 +14,7 @@ import {
   Star,
   Send,
   Wrench,
+  Truck,
   XCircle,
   Edit3
 } from 'lucide-react';
@@ -23,6 +24,14 @@ import userService from '../../features/users/services/userService.js';
 import complaintService from '../../features/complaints/services/complaintService.js';
 import CustomerSupportModal from '../../features/complaints/components/CustomerSupportModal.jsx';
 import Toast from '../../components/common/Toast.jsx';
+
+const DELIVERY_EVENT_LABELS = {
+  ASSIGNED: 'Cửa hàng đã phân công shipper giao hàng',
+  IN_TRANSIT: 'Shipper đang trên đường giao hàng',
+  FAILED: 'Giao hàng chưa thành công — Cửa hàng sẽ liên hệ xử lý',
+  DELIVERED: 'Giao hàng thành công',
+  RETURNED: 'Đơn hàng đã hoàn về cửa hàng'
+};
 
 const REVIEW_TAGS = [
   'Tư vấn nhiệt tình',
@@ -155,8 +164,8 @@ export const OrderDetailPage = () => {
       case 'CONFIRMED':
       case 'PROCESSING':
         return 2;
-      case 'READY_FOR_SHIPPING':
       case 'READY_FOR_PICKUP':
+      case 'READY_FOR_SHIPPING':
       case 'SHIPPING':
         return 3;
       case 'COMPLETED':
@@ -312,10 +321,16 @@ export const OrderDetailPage = () => {
           >
             {order.orderStatus === 'COMPLETED'
               ? 'ĐÃ HOÀN TẤT'
+              : order.orderStatus === 'SHIPPING'
+              ? 'ĐANG GIAO HÀNG'
+              : order.orderStatus === 'READY_FOR_SHIPPING'
+              ? 'SẴN SÀNG GIAO HÀNG'
               : order.orderStatus === 'READY_FOR_PICKUP'
               ? 'SẴN SÀNG NHẬN TẠI QUẦY'
-              : order.orderStatus === 'READY_FOR_SHIPPING' || order.orderStatus === 'SHIPPING'
-              ? 'ĐANG VẬN CHUYỂN'
+              : order.orderStatus === 'PARTIALLY_RETURNED'
+              ? 'TRẢ HÀNG MỘT PHẦN'
+              : order.orderStatus === 'RETURNED'
+              ? 'ĐÃ TRẢ HÀNG'
               : order.orderStatus === 'CONFIRMED'
               ? 'ĐÃ XÁC NHẬN'
               : order.orderStatus === 'PROCESSING'
@@ -326,7 +341,7 @@ export const OrderDetailPage = () => {
               ? 'ĐÃ HOÀN TRẢ'
               : order.orderStatus === 'CANCELLED'
               ? 'ĐÃ HỦY'
-              : 'CHỜ THANH TOÁN'}
+              : 'CHỜ XÁC NHẬN'}
           </span>
         </div>
       </div>
@@ -428,6 +443,31 @@ export const OrderDetailPage = () => {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* Delivery Tracking Timeline */}
+      {order.delivery && (
+        <div className="bg-white rounded-3xl border border-slate-200/80 p-6 shadow-xs space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
+              <Truck className="w-4 h-4 text-blue-600" />
+              <span>Tiến trình vận đơn</span>
+            </h2>
+            <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
+              {order.delivery.trackingCode}
+            </span>
+          </div>
+          <ol className="space-y-2 border-l-2 border-blue-200 pl-3.5 text-xs text-slate-700">
+            {[...(order.delivery.events || [])].reverse().map((ev, idx) => (
+              <li key={`${ev.at}-${idx}`}>
+                <p className="font-semibold text-slate-900">
+                  {DELIVERY_EVENT_LABELS[ev.status] || ev.status}
+                </p>
+                <p className="text-[11px] text-slate-400">{formatDate(ev.at)}</p>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
 

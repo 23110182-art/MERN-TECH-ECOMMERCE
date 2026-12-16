@@ -80,6 +80,7 @@ const orderItemSchema = new Schema({
     required: [true, 'Thành tiền (subtotal) là bắt buộc'],
     min: [0, 'Thành tiền không được âm']
   },
+  promotionDiscountAmount: { type: Number, default: 0, min: 0 },
   serialsAssigned: {
     type: [String],
     default: []
@@ -172,6 +173,24 @@ const orderSchema = new Schema(
       default: 0,
       min: [0, 'Giảm giá không được âm']
     },
+    promotion: {
+      type: new Schema({
+        promotionId: { type: Schema.Types.ObjectId, required: true },
+        name: String,
+        code: String,
+        trigger: String,
+        revision: Number,
+        amount: { type: Number, required: true, min: 0 }
+      }, { _id: false }),
+      default: null
+    },
+    paymentEntries: [{
+      amount: { type: Number, required: true },
+      method: { type: String, enum: Object.values(PAYMENT_METHODS), required: true },
+      at: { type: Date, default: Date.now },
+      reference: String,
+      actorId: { type: Schema.Types.ObjectId, ref: 'User' }
+    }],
     totalAmount: {
       type: Number,
       required: [true, 'Tổng tiền đơn hàng là bắt buộc'],
@@ -218,6 +237,7 @@ const orderSchema = new Schema(
       type: Date,
       default: null
     },
+    holdExpiresAt: { type: Date, default: null },
     refundedAmount: {
       type: Number,
       default: 0,
@@ -230,6 +250,10 @@ const orderSchema = new Schema(
         processedById: { type: Schema.Types.ObjectId, ref: 'User' },
         processedByName: { type: String, default: '' },
         refundMethod: { type: String, enum: ['CASH', 'TRANSFER'], default: 'CASH' },
+        grossRefundAmount: { type: Number, default: 0, min: 0 },
+        loyaltyClawbackAmount: { type: Number, default: 0, min: 0 },
+        loyaltyClawbackPoints: { type: Number, default: 0, min: 0 },
+        revokedVoucherCodes: { type: [String], default: [] },
         refundAmount: { type: Number, required: true, min: 0 },
         reason: { type: String, default: '' },
         items: [
@@ -278,5 +302,6 @@ orderSchema.index({ branchId: 1, paymentStatus: 1, orderStatus: 1, createdAt: -1
 orderSchema.index({ customerId: 1 });
 orderSchema.index({ orderStatus: 1 });
 orderSchema.index({ paymentStatus: 1 });
+orderSchema.index({ orderStatus: 1, paymentStatus: 1, holdExpiresAt: 1 });
 
 export const Order = mongoose.model('Order', orderSchema);

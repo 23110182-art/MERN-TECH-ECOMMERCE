@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { Order, ORDER_STATUS, PAYMENT_STATUS } from './order.model.js';
 import { OrderService } from './order.service.js';
+import { getLineRefund } from './orderPricing.js';
 import { BranchInventory } from '../inventory/inventory.model.js';
 import { Serial, SERIAL_STATUS } from '../serials/serial.model.js';
 import { AppError } from '../../utils/appError.js';
@@ -14,6 +15,7 @@ import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 import { APPROVAL_THRESHOLDS, APPROVAL_TYPES } from '../approvals/approval.model.js';
 import { ApprovalService } from '../approvals/approval.service.js';
 import { Product } from '../products/product.model.js';
+import { LoyaltyService } from '../loyalty/loyalty.service.js';
 
 export class OrderReturnService {
   /**
@@ -143,7 +145,7 @@ export class OrderReturnService {
         }
       }
 
-      const subtotalRefund = Number(orderItem.unitPrice || 0) * qtyToReturn;
+      const subtotalRefund = getLineRefund(order, orderItem, qtyToReturn);
       totalRefundAmount += subtotalRefund;
 
       validatedOperations.push({
@@ -155,19 +157,16 @@ export class OrderReturnService {
       });
     }
 
-    // Chuẩn hóa hoàn tiền theo tỷ lệ giảm giá & chặn trần không vượt quá (order.totalAmount - previousRefunded)
-    const grossItemsTotal = (order.items || []).reduce(
-      (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.quantity || 1),
+    const previousGrossReturned = (order.returnHistory || []).reduce(
+      (sum, rec) => sum + Number(rec.grossRefundAmount || rec.refundAmount || 0),
       0
     );
-    const orderDiscount = Math.max(0, Number(order.discountAmount || 0));
-    if (orderDiscount > 0 && grossItemsTotal > 0) {
-      totalRefundAmount = Math.round(
-        (totalRefundAmount * Math.max(0, grossItemsTotal - orderDiscount)) / grossItemsTotal
-      );
-    }
-    const maxRemainingRefundable = Math.max(0, Number(order.totalAmount || 0) - previousRefunded);
-    totalRefundAmount = Math.min(totalRefundAmount, maxRemainingRefundable);
+    const maxRemainingRefundable = Math.max(
+      0,
+      Number(order.totalAmount || 0) - Math.max(previousRefunded, previousGrossReturned)
+    );
+    const grossRefundAmount = Math.min(totalRefundAmount, maxRemainingRefundable);
+    totalRefundAmount = grossRefundAmount;
 
     if (
       !options.bypassApproval &&
@@ -258,10 +257,22 @@ export class OrderReturnService {
       });
     }
 
-    // 5. Cập nhật trạng thái Order & lưu lịch sử trả hàng
+    // 5. Cập nhật trạng thái Order, xử lý thu hồi điểm Loyalty (2A + 2C) & lưu lịch sử trả hàng
     const now = new Date();
     const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
     const returnCode = `RTN-${dateStr}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const isFullyReturned = (order.items || []).every(
+      (it) => Number(it.returnedQuantity || 0) >= Number(it.quantity || 1)
+    );
+
+    const clawback = await LoyaltyService.reclaimForReturn(
+      order,
+      grossRefundAmount,
+      isFullyReturned,
+      currentUser
+    );
+    const actualRefundAmount = Math.max(0, grossRefundAmount - Number(clawback.clawbackAmount || 0));
 
     const refundMethod = payload.refundMethod || 'CASH';
     const returnRecord = {
@@ -270,15 +281,16 @@ export class OrderReturnService {
       processedById: currentUser?.id || currentUser?._id || null,
       processedByName: currentUser?.fullName || 'Nhân sự TechOne',
       refundMethod,
-      refundAmount: totalRefundAmount,
+      grossRefundAmount,
+      loyaltyClawbackAmount: clawback.clawbackAmount || 0,
+      loyaltyClawbackPoints: clawback.clawbackPoints || 0,
+      revokedVoucherCodes: clawback.revokedVoucherCodes || [],
+      refundAmount: actualRefundAmount,
       reason: payload.reason || 'Khách yêu cầu trả hàng tại quầy',
       items: historyItems
     };
 
-    order.refundedAmount = previousRefunded + totalRefundAmount;
-    const isFullyReturned = (order.items || []).every(
-      (it) => Number(it.returnedQuantity || 0) >= Number(it.quantity || 1)
-    );
+    order.refundedAmount = previousRefunded + actualRefundAmount;
 
     order.orderStatus = isFullyReturned ? ORDER_STATUS.RETURNED : ORDER_STATUS.PARTIALLY_RETURNED;
     if (isFullyReturned) {
@@ -287,35 +299,21 @@ export class OrderReturnService {
     order.returnHistory = [...(order.returnHistory || []), returnRecord];
 
     await order.save();
-
-    if (isFullyReturned) {
-      try {
-        await SettlementService.cancelOrderSettlement(
-          order._id,
-          `Hoàn trả toàn bộ đơn (${returnCode})`
-        );
-      } catch (settleErr) {
-        console.warn('Could not cancel order settlement on return:', settleErr.message);
-      }
-    } else {
-      try {
-        await SettlementService.recalculateAfterPartialReturn(
-          order,
-          `Hoàn trả một phần (${returnCode})`
-        );
-      } catch (settleErr) {
-        console.warn('Could not recalculate order settlement on partial return:', settleErr.message);
-      }
+    await OrderService.syncLoyalty(order);
+    try {
+      await SettlementService.cancelOrAdjustOnReturn(order);
+    } catch (settleErr) {
+      console.warn('Could not adjust inter-branch settlement on return:', settleErr.message);
     }
 
-    // 6. Ghi nhận giảm quỹ tiền mặt vào Ca POS đang mở (nếu hoàn tiền mặt)
+    // 6. Ghi nhận giảm quỹ tiền mặt vào Ca POS đang mở (nếu hoàn tiền mặt thực tế > 0)
     let shiftAdjusted = false;
-    if (!options.skipShiftRecord && refundMethod === 'CASH') {
+    if (!options.skipShiftRecord && refundMethod === 'CASH' && actualRefundAmount > 0) {
       try {
         const updatedShift = await PosShiftService.recordCashRefund(
           order.branchId,
           currentUser?.id || currentUser?._id,
-          totalRefundAmount
+          actualRefundAmount
         );
         shiftAdjusted = Boolean(updatedShift);
       } catch (err) {
@@ -324,7 +322,7 @@ export class OrderReturnService {
     }
 
     // 7. Ghi Audit Log
-    AuditLogService.record({
+    await AuditLogService.record({
       actor: currentUser,
       action: AUDIT_ACTIONS.ORDER_RETURN,
       target: {
@@ -335,12 +333,19 @@ export class OrderReturnService {
       },
       changes: {
         before: { orderStatus: previousStatus, refundedAmount: previousRefunded },
-        after: { orderStatus: order.orderStatus, refundedAmount: order.refundedAmount, returnCode },
-        diff: { refundAmount: totalRefundAmount }
+        after: {
+          orderStatus: order.orderStatus,
+          refundedAmount: order.refundedAmount,
+          returnCode,
+          grossRefundAmount,
+          loyaltyClawbackAmount: clawback.clawbackAmount || 0,
+          revokedVoucherCodes: clawback.revokedVoucherCodes || []
+        },
+        diff: { refundAmount: actualRefundAmount }
       },
       context: {
         reason: payload.reason,
-        notes: `Hoàn ${totalRefundAmount.toLocaleString('vi-VN')} ₫ (${refundMethod}) | ${historyItems.length} mặt hàng`
+        notes: `Hoàn thực tế ${actualRefundAmount.toLocaleString('vi-VN')} ₫${clawback.clawbackAmount ? ` (đã khấu trừ ${clawback.clawbackAmount.toLocaleString('vi-VN')} ₫ điểm đã tiêu)` : ''} (${refundMethod}) | ${historyItems.length} mặt hàng`
       }
     });
 
@@ -413,20 +418,10 @@ export class OrderReturnService {
             : String(it.productSkuId) === String(reqIt.productSkuId)
         );
         if (matchedItem) {
-          estimatedRefund += Number(matchedItem.unitPrice || 0) * Number(reqIt.quantity || 0);
+          estimatedRefund += getLineRefund(preCheckOrder, matchedItem, Number(reqIt.quantity || 0));
         }
       }
 
-      const preGrossTotal = (preCheckOrder.items || []).reduce(
-        (sum, it) => sum + Number(it.unitPrice || 0) * Number(it.quantity || 1),
-        0
-      );
-      const preDiscount = Math.max(0, Number(preCheckOrder.discountAmount || 0));
-      if (preDiscount > 0 && preGrossTotal > 0) {
-        estimatedRefund = Math.round(
-          (estimatedRefund * Math.max(0, preGrossTotal - preDiscount)) / preGrossTotal
-        );
-      }
       estimatedRefund = Math.min(
         estimatedRefund,
         Math.max(0, Number(preCheckOrder.totalAmount || 0) - Number(preCheckOrder.refundedAmount || 0))
@@ -564,7 +559,7 @@ export class OrderReturnService {
           customerInfo: originalOrder.customerInfo || {}
         },
         currentUser,
-        { skipShiftRecord: true, skipShiftCheck: true }
+        { skipShiftRecord: true, skipShiftCheck: true, skipAutoPromotions: true }
       );
     }
 

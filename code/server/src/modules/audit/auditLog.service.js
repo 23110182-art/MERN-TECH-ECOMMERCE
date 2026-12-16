@@ -1,6 +1,26 @@
 import { AuditLog, AUDIT_ACTIONS, AUDIT_SEVERITY } from './auditLog.model.js';
 import { AppError } from '../../utils/appError.js';
 
+const HOUR = 60 * 60 * 1000;
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function parseVnDateBound(value, isEnd = false) {
+  const str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return new Date(`${str}T${isEnd ? '23:59:59.999' : '00:00:00.000'}+07:00`);
+  }
+  const parsed = new Date(str);
+  if (isEnd && Number.isFinite(parsed.getTime())) {
+    parsed.setHours(23, 59, 59, 999);
+  }
+  return parsed;
+}
+
+function getVnStartOfToday() {
+  const todayStr = new Date(Date.now() + 7 * HOUR).toISOString().slice(0, 10);
+  return new Date(`${todayStr}T00:00:00.000+07:00`);
+}
+
 export class AuditLogService {
   /**
    * Tính toán độ lệch (Diff) giữa 2 trạng thái Before và After
@@ -51,7 +71,11 @@ export class AuditLogService {
       case AUDIT_ACTIONS.POS_SHIFT_VOUCHER: {
         return changes?.after?.voucherType === 'OUT' ? AUDIT_SEVERITY.WARNING : AUDIT_SEVERITY.INFO;
       }
-      case AUDIT_ACTIONS.ORDER_RETURN: {
+      case AUDIT_ACTIONS.ORDER_RETURN:
+      case AUDIT_ACTIONS.ORDER_EXCHANGE_SKU:
+      case AUDIT_ACTIONS.LOYALTY_MANUAL_ADJUST:
+      case AUDIT_ACTIONS.LOYALTY_VOUCHER_SUSPEND:
+      case AUDIT_ACTIONS.CASHFLOW_SAFE_DEPOSIT: {
         return AUDIT_SEVERITY.WARNING;
       }
       case AUDIT_ACTIONS.USER_ROLE_CHANGE: {
@@ -89,7 +113,8 @@ export class AuditLogService {
     changes = {},
     context = {},
     status = 'SUCCESS',
-    errorMessage = null
+    errorMessage = null,
+    session = null
   }) {
     const executeWrite = async () => {
       try {
@@ -100,7 +125,7 @@ export class AuditLogService {
         const determinedSeverity =
           severity || AuditLogService.inferSeverity(action, { changes: { before, after, diff }, status, context });
 
-        await AuditLog.create({
+        const record = new AuditLog({
           actor: {
             userId: actor.id || actor._id || actor.userId || null,
             fullName: actor.fullName || actor.name || 'Hệ thống / Vãng lai',
@@ -132,7 +157,9 @@ export class AuditLogService {
           errorMessage,
           timestamp: new Date()
         });
+        await record.save({ session });
       } catch (err) {
+        if (session) throw err;
         console.error('[AuditLogService] Lỗi khi ghi Audit Log ngầm:', err.message);
       }
     };
@@ -141,7 +168,7 @@ export class AuditLogService {
   }
 
   /**
-   * Lấy danh sách audit logs theo bộ lọc phân trang (Chỉ Super Admin)
+   * Lấy danh sách audit logs theo bộ lọc phân trang (SUPER_ADMIN toàn hệ thống, BRANCH_MANAGER trong chi nhánh)
    */
   static async getLogs({
     page = 1,
@@ -166,19 +193,18 @@ export class AuditLogService {
     if (startDate || endDate) {
       filter.timestamp = {};
       if (startDate) {
-        const start = new Date(startDate);
-        start.setHours(0, 0, 0, 0);
-        filter.timestamp.$gte = start;
+        const start = parseVnDateBound(startDate, false);
+        if (Number.isFinite(start.getTime())) filter.timestamp.$gte = start;
       }
       if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        filter.timestamp.$lte = end;
+        const end = parseVnDateBound(endDate, true);
+        if (Number.isFinite(end.getTime())) filter.timestamp.$lte = end;
       }
+      if (!Object.keys(filter.timestamp).length) delete filter.timestamp;
     }
 
     if (search && search.trim()) {
-      const q = search.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const q = escapeRegex(search.trim().slice(0, 100));
       filter.$or = [
         { 'actor.fullName': { $regex: q, $options: 'i' } },
         { 'actor.email': { $regex: q, $options: 'i' } },
@@ -220,10 +246,13 @@ export class AuditLogService {
   /**
    * Lấy chi tiết một bản ghi Audit
    */
-  static async getLogById(id) {
+  static async getLogById(id, scopedBranchId = null) {
     const log = await AuditLog.findById(id).lean();
     if (!log) {
       throw new AppError('Không tìm thấy bản ghi nhật ký kiểm toán.', 404, 'AUDIT_LOG_NOT_FOUND');
+    }
+    if (scopedBranchId && String(log.actor?.branchId || '') !== String(scopedBranchId)) {
+      throw new AppError('Bạn không có quyền xem nhật ký của chi nhánh khác.', 403, 'CROSS_BRANCH_ACCESS_DENIED');
     }
     return log;
   }
@@ -231,7 +260,7 @@ export class AuditLogService {
   /**
    * Lấy toàn bộ lịch sử (Timeline) của một đối tượng cụ thể (e.g. Serial, Order, User)
    */
-  static async getEntityTimeline(model, entityId) {
+  static async getEntityTimeline(model, entityId, scopedBranchId = null) {
     const idVariants = [entityId, String(entityId)];
     try {
       const mongoose = await import('mongoose');
@@ -242,10 +271,15 @@ export class AuditLogService {
       // ignore
     }
 
-    const logs = await AuditLog.find({
+    const filter = {
       'target.model': model,
       'target.entityId': { $in: idVariants }
-    })
+    };
+    if (scopedBranchId) {
+      filter['actor.branchId'] = scopedBranchId;
+    }
+
+    const logs = await AuditLog.find(filter)
       .sort({ timestamp: -1 })
       .limit(100)
       .lean();
@@ -254,28 +288,31 @@ export class AuditLogService {
   }
 
   /**
-   * Thống kê KPI kiểm toán trong ngày/tuần
+   * Thống kê KPI kiểm toán trong ngày (theo múi giờ Việt Nam +07:00)
    */
-  static async getStats() {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+  static async getStats(scopedBranchId = null) {
+    const startOfToday = getVnStartOfToday();
+    const baseFilter = {
+      timestamp: { $gte: startOfToday },
+      ...(scopedBranchId ? { 'actor.branchId': scopedBranchId } : {})
+    };
 
     const [totalToday, criticalToday, failedToday, stockAdjustmentsToday, shiftDiscrepanciesToday] = await Promise.all([
-      AuditLog.countDocuments({ timestamp: { $gte: startOfToday } }),
+      AuditLog.countDocuments(baseFilter),
       AuditLog.countDocuments({
-        timestamp: { $gte: startOfToday },
+        ...baseFilter,
         severity: AUDIT_SEVERITY.CRITICAL
       }),
       AuditLog.countDocuments({
-        timestamp: { $gte: startOfToday },
+        ...baseFilter,
         $or: [{ status: 'FAILURE' }, { action: AUDIT_ACTIONS.AUTH_LOGIN_FAILED }]
       }),
       AuditLog.countDocuments({
-        timestamp: { $gte: startOfToday },
+        ...baseFilter,
         action: AUDIT_ACTIONS.STOCK_ADJUST
       }),
       AuditLog.countDocuments({
-        timestamp: { $gte: startOfToday },
+        ...baseFilter,
         action: AUDIT_ACTIONS.POS_SHIFT_CLOSE,
         'changes.after.discrepancy': { $ne: 0 }
       })

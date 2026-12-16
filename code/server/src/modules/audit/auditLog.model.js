@@ -3,6 +3,24 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 
 export const AUDIT_ACTIONS = {
+  API_MUTATION: 'API_MUTATION',
+  ORDER_ONLINE_CREATE: 'ORDER_ONLINE_CREATE',
+  ORDER_PAYMENT_UPDATE: 'ORDER_PAYMENT_UPDATE',
+  DELIVERY_ASSIGN: 'DELIVERY_ASSIGN',
+  DELIVERY_START: 'DELIVERY_START',
+  DELIVERY_FAIL: 'DELIVERY_FAIL',
+  DELIVERY_CONFIRM: 'DELIVERY_CONFIRM',
+  DELIVERY_RETURN: 'DELIVERY_RETURN',
+  DELIVERY_COD_REMIT: 'DELIVERY_COD_REMIT',
+  PROMOTION_CREATE: 'PROMOTION_CREATE',
+  PROMOTION_UPDATE: 'PROMOTION_UPDATE',
+  PROMOTION_DELETE: 'PROMOTION_DELETE',
+  LOYALTY_PROGRAM_UPDATE: 'LOYALTY_PROGRAM_UPDATE',
+  LOYALTY_REWARD_UPSERT: 'LOYALTY_REWARD_UPSERT',
+  LOYALTY_MANUAL_ADJUST: 'LOYALTY_MANUAL_ADJUST',
+  LOYALTY_VOUCHER_SUSPEND: 'LOYALTY_VOUCHER_SUSPEND',
+  ORDER_EXCHANGE_SKU: 'ORDER_EXCHANGE_SKU',
+  CASHFLOW_SAFE_DEPOSIT: 'CASHFLOW_SAFE_DEPOSIT',
   // Kho & Serial
   STOCK_ADJUST: 'STOCK_ADJUST',
   TRANSFER_CREATE: 'TRANSFER_CREATE',
@@ -224,6 +242,14 @@ auditLogSchema.pre('updateMany', function (next) {
 });
 
 auditLogSchema.pre('findOneAndUpdate', function (next) {
+  next(new Error('Sổ nhật ký kiểm toán (AuditLog) là bất biến, nghiêm cấm chỉnh sửa dữ liệu.'));
+});
+
+auditLogSchema.pre('replaceOne', function (next) {
+  next(new Error('Sổ nhật ký kiểm toán (AuditLog) là bất biến, nghiêm cấm chỉnh sửa dữ liệu.'));
+});
+
+auditLogSchema.pre('findOneAndReplace', function (next) {
   next(new Error('Sổ nhật ký kiểm toán (AuditLog) là bất biến, nghiêm cấm chỉnh sửa dữ liệu.'));
 });
 

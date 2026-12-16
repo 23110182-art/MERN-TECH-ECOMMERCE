@@ -118,6 +118,7 @@ export const UserRbacTable = ({
               <option value="SUPER_ADMIN" className="bg-slate-900">SUPER_ADMIN (Trụ sở)</option>
               <option value="BRANCH_MANAGER" className="bg-slate-900">BRANCH_MANAGER (Cửa hàng trưởng)</option>
               <option value="STAFF" className="bg-slate-900">STAFF (Thu ngân / KTV)</option>
+              <option value="SHIPPER" className="bg-slate-900">SHIPPER (Nhân viên giao hàng)</option>
               <option value="CUSTOMER" className="bg-slate-900">CUSTOMER (Khách hàng B2C)</option>
             </select>
           </div>
@@ -228,6 +229,9 @@ export const UserRbacTable = ({
                       >
                         <option value="STAFF" className="bg-slate-900 text-slate-200">
                           STAFF
+                        </option>
+                        <option value="SHIPPER" className="bg-slate-900 text-blue-400">
+                          SHIPPER
                         </option>
                         <option value="BRANCH_MANAGER" className="bg-slate-900 text-blue-400">
                           BRANCH_MANAGER

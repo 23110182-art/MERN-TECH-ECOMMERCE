@@ -1,6 +1,7 @@
 import app from './app.js';
 import { env } from './config/environment.js';
 import { connectDB } from './config/db.js';
+import { OrderService } from './modules/orders/order.service.js';
 
 // Handle uncaught exceptions
 process.on('uncaughtException', (err) => {
@@ -17,6 +18,20 @@ const startServer = async () => {
     console.log(`[Server] Running in ${env.NODE_ENV} mode on port ${env.PORT}`);
     console.log(`[Server] API Prefix: ${env.API_PREFIX}`);
   });
+  let expiringCheckouts = false;
+  const checkoutTimer = setInterval(async () => {
+    if (expiringCheckouts) return;
+    expiringCheckouts = true;
+    try {
+      await OrderService.expireUnpaidCheckouts();
+    } catch (error) {
+      console.error('[Checkout] Chưa xử lý được đơn đã hết hạn', error.message);
+    } finally {
+      expiringCheckouts = false;
+    }
+  }, 60_000);
+  checkoutTimer.unref();
+  server.on('close', () => clearInterval(checkoutTimer));
 
   // Handle unhandled promise rejections
   process.on('unhandledRejection', (err) => {

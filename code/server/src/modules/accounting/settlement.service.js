@@ -1,15 +1,38 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
+import { AuditLogService } from '../audit/auditLog.service.js';
 import { InterBranchSettlement, SETTLEMENT_STATUS, SETTLEMENT_TYPE } from './interBranchSettlement.model.js';
 import { Branch } from '../branches/branch.model.js';
 import { AppError } from '../../utils/appError.js';
 import { USER_ROLES } from '../users/user.model.js';
-import { AuditLogService } from '../audit/auditLog.service.js';
-import { AUDIT_ACTIONS } from '../audit/auditLog.model.js';
 
 const CENTRALIZED_PAYMENT_METHODS = new Set(['VNPAY', 'STRIPE', 'BANK_TRANSFER']);
 
 export class SettlementService {
+  /**
+   * Tính toán doanh thu giữ lại, giá vốn thực (COGS từ costPrice của SKU, fallback 85% nếu chưa khai báo) và phí vận hành 3%
+   */
+  static computeSettlementAmounts(order) {
+    const grossReturned = (order.returnHistory || []).reduce(
+      (sum, entry) => sum + Number(entry.grossRefundAmount ?? entry.refundAmount ?? 0),
+      0
+    );
+    const returnedAmount = grossReturned > 0 ? grossReturned : Number(order.refundedAmount || 0);
+    const orderAmount = Math.max(0, Number(order.totalAmount || 0) - returnedAmount);
+
+    const realCogs = (order.items || []).reduce((sum, item) => {
+      const keptQty = Math.max(0, Number(item.quantity || 0) - Number(item.returnedQuantity || 0));
+      return sum + keptQty * Math.max(0, Number(item.costPrice || 0));
+    }, 0);
+
+    const cogsAmount = realCogs > 0 ? Math.min(Math.round(realCogs), orderAmount) : Math.round(orderAmount * 0.85);
+    const fulfillmentFee = Math.round(orderAmount * 0.03);
+    const totalPayableToBranch = cogsAmount + fulfillmentFee;
+
+    return { orderAmount, cogsAmount, fulfillmentFee, totalPayableToBranch };
+  }
+
   /**
    * Tự động tạo bản ghi bù trừ nội bộ khi đơn hàng Online / Click & Collect hoàn tất
    * Chỉ phát sinh khi tiền khách trả đi qua kênh thanh toán tập trung tại HQ (VNPAY/STRIPE/BANK_TRANSFER)
@@ -42,14 +65,7 @@ export class SettlementService {
       return null;
     }
 
-    const orderAmount = Number(order.totalAmount) || 0;
-    const actualItemsCost = (order.items || []).reduce(
-      (sum, it) => sum + Number(it.costPrice || 0) * Number(it.quantity || 1),
-      0
-    );
-    const cogsAmount = actualItemsCost > 0 ? Math.round(actualItemsCost) : Math.round(orderAmount * 0.85);
-    const fulfillmentFee = Math.round(orderAmount * 0.03);
-    const totalPayableToBranch = cogsAmount + fulfillmentFee;
+    const amounts = SettlementService.computeSettlementAmounts(order);
     const settlementType =
       order.fulfillmentMethod === 'CLICK_COLLECT'
         ? SETTLEMENT_TYPE.CLICK_AND_COLLECT_PAYOUT
@@ -62,10 +78,10 @@ export class SettlementService {
         return existing;
       }
       existing.type = settlementType;
-      existing.orderAmount = orderAmount;
-      existing.cogsAmount = cogsAmount;
-      existing.fulfillmentFee = fulfillmentFee;
-      existing.totalPayableToBranch = totalPayableToBranch;
+      existing.orderAmount = amounts.orderAmount;
+      existing.cogsAmount = amounts.cogsAmount;
+      existing.fulfillmentFee = amounts.fulfillmentFee;
+      existing.totalPayableToBranch = amounts.totalPayableToBranch;
       await existing.save();
       return existing;
     }
@@ -82,10 +98,7 @@ export class SettlementService {
       orderCode: order.orderCode,
       sourceBranchId,
       fulfillingBranchId,
-      orderAmount,
-      cogsAmount,
-      fulfillmentFee,
-      totalPayableToBranch,
+      ...amounts,
       status: SETTLEMENT_STATUS.PENDING_CLEARING
     });
 
@@ -95,57 +108,53 @@ export class SettlementService {
   /**
    * Tự động hủy phiếu bù trừ đang chờ thanh toán nếu đơn hàng gốc bị hủy hoặc hoàn trả toàn bộ
    */
-  static async cancelOrderSettlement(orderId, reason = 'Đơn hàng gốc đã bị hủy hoặc hoàn trả toàn bộ') {
+  static async cancelOrderSettlement(orderId, reason = 'Đơn hàng gốc đã bị hủy hoặc hoàn trả toàn bộ', session = null) {
     if (!orderId) return null;
     const existing = await InterBranchSettlement.findOne({
       orderId,
       status: SETTLEMENT_STATUS.PENDING_CLEARING
-    });
+    }).session(session);
     if (!existing) return null;
 
-    existing.status = SETTLEMENT_STATUS.CANCELLED;
-    existing.notes = existing.notes ? `${existing.notes} | ${reason}` : reason;
-    await existing.save();
-    return existing;
+    return InterBranchSettlement.findOneAndUpdate(
+      { _id: existing._id, status: SETTLEMENT_STATUS.PENDING_CLEARING },
+      {
+        $set: {
+          status: SETTLEMENT_STATUS.CANCELLED,
+          notes: [existing.notes, reason].filter(Boolean).join(' | ')
+        }
+      },
+      { new: true, session }
+    );
   }
 
   /**
-   * Cập nhật lại số tiền bù trừ khi đơn hàng hoàn trả một phần (PARTIALLY_RETURNED)
+   * Hủy hoặc điều chỉnh khoản bù trừ PENDING_CLEARING khi đơn hàng bị trả hàng toàn phần / một phần
    */
-  static async recalculateAfterPartialReturn(order, reason = 'Hoàn trả một phần đơn hàng') {
+  static async cancelOrAdjustOnReturn(order) {
     if (!order || !order._id) return null;
-    const existing = await InterBranchSettlement.findOne({
-      orderId: order._id,
-      status: SETTLEMENT_STATUS.PENDING_CLEARING
-    });
-    if (!existing) return null;
-
-    const totalOrderAmt = Number(order.totalAmount || 0);
-    const refundedAmt = Number(order.refundedAmount || 0);
-    const remainingOrderAmt = Math.max(0, totalOrderAmt - refundedAmt);
-
-    if (remainingOrderAmt <= 0) {
-      existing.status = SETTLEMENT_STATUS.CANCELLED;
-      existing.notes = existing.notes ? `${existing.notes} | ${reason}` : reason;
-      await existing.save();
-      return existing;
+    if (['RETURNED', 'CANCELLED'].includes(order.orderStatus)) {
+      return this.cancelOrderSettlement(order._id, `Tự động hủy do đơn ${order.orderCode} đã ${order.orderStatus}`);
     }
+    return this.recalculateAfterPartialReturn(
+      order,
+      `Tự động điều chỉnh sau hoàn trả một phần đơn ${order.orderCode}`
+    );
+  }
 
-    const remainingItemsCost = (order.items || []).reduce((sum, it) => {
-      const remQty = Math.max(0, Number(it.quantity || 1) - Number(it.returnedQuantity || 0));
-      return sum + Number(it.costPrice || 0) * remQty;
-    }, 0);
+  static async recalculateAfterPartialReturn(order, reason = 'Hoàn trả một phần đơn hàng') {
+    if (!order?._id) return null;
+    const amounts = this.computeSettlementAmounts(order);
+    if (amounts.orderAmount === 0) return this.cancelOrderSettlement(order._id, reason);
 
-    const newCogs = remainingItemsCost > 0 ? Math.round(remainingItemsCost) : Math.round(remainingOrderAmt * 0.85);
-    const newFee = Math.round(remainingOrderAmt * 0.03);
-
-    existing.orderAmount = remainingOrderAmt;
-    existing.cogsAmount = newCogs;
-    existing.fulfillmentFee = newFee;
-    existing.totalPayableToBranch = newCogs + newFee;
-    existing.notes = existing.notes ? `${existing.notes} | ${reason}` : reason;
-    await existing.save();
-    return existing;
+    const filter = { orderId: order._id, status: SETTLEMENT_STATUS.PENDING_CLEARING };
+    const existing = await InterBranchSettlement.findOne(filter).select('notes').lean();
+    if (!existing) return null;
+    return InterBranchSettlement.findOneAndUpdate(
+      filter,
+      { $set: { ...amounts, notes: [existing.notes, reason].filter(Boolean).join(' | ') } },
+      { new: true }
+    );
   }
 
   /**
@@ -344,44 +353,47 @@ export class SettlementService {
       throw new AppError('Chỉ Kế toán Trụ sở chính (SUPER_ADMIN) mới có quyền duyệt thanh toán bù trừ.', 403, 'ACCESS_DENIED');
     }
 
-    const settlement = await InterBranchSettlement.findById(settlementId);
-    if (!settlement) {
-      throw new AppError('Không tìm thấy phiếu đối soát bù trừ.', 404, 'SETTLEMENT_NOT_FOUND');
-    }
+    const update = {
+      status: SETTLEMENT_STATUS.SETTLED,
+      clearedAt: new Date(),
+      clearedById: currentUser.id,
+      bankTransferRef: payload.bankTransferRef || ''
+    };
+    if (payload.notes) update.notes = payload.notes;
 
-    if (settlement.status === SETTLEMENT_STATUS.SETTLED) {
+    const settlement = await InterBranchSettlement.findOneAndUpdate(
+      { _id: settlementId, status: SETTLEMENT_STATUS.PENDING_CLEARING },
+      { $set: update },
+      { new: true, runValidators: true }
+    );
+    if (!settlement) {
+      const current = await InterBranchSettlement.findById(settlementId).select('status').lean();
+      if (!current) {
+        throw new AppError('Không tìm thấy phiếu đối soát bù trừ.', 404, 'SETTLEMENT_NOT_FOUND');
+      }
+      if (current.status === SETTLEMENT_STATUS.CANCELLED) {
+        throw new AppError('Không thể duyệt thanh toán cho phiếu bù trừ đã bị hủy.', 400, 'CANNOT_SETTLE_CANCELLED');
+      }
       throw new AppError('Khoản bù trừ này đã được thanh toán trước đó.', 400, 'ALREADY_SETTLED');
     }
-    if (settlement.status === SETTLEMENT_STATUS.CANCELLED) {
-      throw new AppError('Không thể duyệt thanh toán cho phiếu bù trừ đã bị hủy.', 400, 'CANNOT_SETTLE_CANCELLED');
-    }
 
-    settlement.status = SETTLEMENT_STATUS.SETTLED;
-    settlement.clearedAt = new Date();
-    settlement.clearedById = currentUser.id;
-    settlement.bankTransferRef = payload.bankTransferRef || '';
-    if (payload.notes) settlement.notes = payload.notes;
-
-    await settlement.save();
-
-    AuditLogService.record({
+    await AuditLogService.record({
       actor: currentUser,
       action: AUDIT_ACTIONS.SETTLEMENT_PAYMENT,
       target: {
         model: 'InterBranchSettlement',
         entityId: settlement._id,
-        code: settlement.settlementCode,
-        name: `Thanh toán bù trừ ${settlement.settlementCode} (${settlement.orderCode})`
-      },
-      context: {
-        reason: payload.notes || `Chuyển khoản bù trừ cho chi nhánh | Mã GD: ${settlement.bankTransferRef || 'N/A'}`
+        code: settlement.settlementCode
       },
       changes: {
         before: { status: SETTLEMENT_STATUS.PENDING_CLEARING },
         after: {
-          status: SETTLEMENT_STATUS.SETTLED,
-          bankTransferRef: settlement.bankTransferRef,
-          totalPayableToBranch: settlement.totalPayableToBranch
+          status: settlement.status,
+          orderCode: settlement.orderCode,
+          amount: settlement.totalPayableToBranch,
+          sourceBranchId: settlement.sourceBranchId,
+          fulfillingBranchId: settlement.fulfillingBranchId,
+          bankTransferRef: settlement.bankTransferRef
         }
       }
     });

@@ -188,6 +188,11 @@ export class OrderController {
     });
   });
 
+  static recordCancelledRefund = catchAsync(async (req, res) => {
+    const order = await OrderService.recordCancelledRefund(req.params.id, req.body.reference, req.user);
+    return sendSuccess(res, { message: 'Đã lưu chứng từ hoàn tiền.', data: { order } });
+  });
+
   static exchangeSku = catchAsync(async (req, res) => {
     const { id } = req.params;
     const result = await OrderService.exchangeSku(id, req.body, req.user);

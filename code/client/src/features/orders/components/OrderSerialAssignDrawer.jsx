@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { X, ScanBarcode, CheckCircle2, PackageCheck, AlertCircle } from 'lucide-react';
 import inventoryService from '../../inventory/services/inventoryService.js';
+import axiosClient from '../../../services/axiosClient.js';
 
 export const OrderSerialAssignDrawer = ({
   isOpen,
@@ -11,12 +12,14 @@ export const OrderSerialAssignDrawer = ({
   const [scannedSerial, setScannedSerial] = useState('');
   const [assignedSerials, setAssignedSerials] = useState(order?.serials || []);
   const [availableSerials, setAvailableSerials] = useState([]);
+  const [serialManagedSkuIds, setSerialManagedSkuIds] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     setAssignedSerials(order?.serials || []);
     setErrorMsg('');
     setScannedSerial('');
+    setSerialManagedSkuIds(null);
 
     if (!isOpen || !order) {
       setAvailableSerials([]);
@@ -24,16 +27,25 @@ export const OrderSerialAssignDrawer = ({
     }
 
     let ignore = false;
+    const orderItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
     const skuIds = Array.from(
       new Set(
-        (Array.isArray(order.items) && order.items.length > 0
-          ? order.items.map((it) => it.productSkuId)
+        (orderItems.length > 0
+          ? orderItems.map((it) => it.productSkuId)
           : [order.productSkuId]
         ).filter(Boolean)
       )
     );
+    const productIds = Array.from(
+      new Set(
+        (orderItems.length > 0
+          ? orderItems.map((it) => it.productId)
+          : [order.productId]
+        ).filter(Boolean)
+      )
+    );
 
-    Promise.all(
+    const serialRequests = Promise.all(
       skuIds.map((skuId) =>
         inventoryService.getSerials({
           branchId: order.branchId,
@@ -41,11 +53,30 @@ export const OrderSerialAssignDrawer = ({
           status: 'IN_STOCK'
         })
       )
-    )
-      .then((results) => {
-        if (!ignore) {
-          setAvailableSerials(results.flat());
+    );
+    const productRequests = Promise.all(
+      productIds.map((pid) =>
+        axiosClient.get(`/products/${pid}`).then((res) => res?.data?.product || res?.data || null).catch(() => null)
+      )
+    );
+
+    Promise.all([serialRequests, productRequests])
+      .then(([serialResults, productDocs]) => {
+        if (ignore) return;
+        const flatSerials = serialResults.flat();
+        setAvailableSerials(flatSerials);
+
+        const managedSet = new Set();
+        const productById = new Map(productDocs.filter(Boolean).map((p) => [String(p._id), p]));
+        for (const it of orderItems) {
+          const prod = productById.get(String(it.productId));
+          const sku = prod?.skus?.find((s) => String(s._id) === String(it.productSkuId));
+          const requiresSerial = sku?.isSerialManaged ?? prod?.isSerialManaged;
+          if (requiresSerial === true || (requiresSerial === undefined && flatSerials.some((s) => String(s.productSkuId) === String(it.productSkuId)))) {
+            managedSet.add(String(it.productSkuId));
+          }
         }
+        setSerialManagedSkuIds(managedSet);
       })
       .catch(() => {
         if (!ignore) setAvailableSerials([]);
@@ -56,9 +87,20 @@ export const OrderSerialAssignDrawer = ({
     };
   }, [isOpen, order]);
 
-  if (!isOpen || !order) return null;
+  const requiredCount = useMemo(() => {
+    if (!order) return 0;
+    const orderItems = Array.isArray(order.items) && order.items.length > 0 ? order.items : [];
+    if (orderItems.length === 0) return order.quantity || 1;
+    if (!serialManagedSkuIds) {
+      return orderItems.reduce((sum, it) => sum + Number(it.quantity || 1), 0);
+    }
+    return orderItems.reduce(
+      (sum, it) => sum + (serialManagedSkuIds.has(String(it.productSkuId)) ? Number(it.quantity || 1) : 0),
+      0
+    );
+  }, [order, serialManagedSkuIds]);
 
-  const requiredCount = order.quantity || 1;
+  if (!isOpen || !order) return null;
 
   const handleAddSerial = (e) => {
     e.preventDefault();

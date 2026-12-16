@@ -203,7 +203,7 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
     expect(res.body.data.order.orderStatus).toBe(ORDER_STATUS.PROCESSING);
   });
 
-  it('PATCH /api/v1/orders/:id/dispatch - Gán serial và kích hoạt bảo hành điện tử', async () => {
+  it('PATCH /api/v1/orders/:id/dispatch - Chỉ giữ Serial và chuyển sang trạng thái sẵn sàng giao', async () => {
     const order = await Order.create({
       orderCode: 'ORD-DISPATCH-002',
       orderType: ORDER_TYPES.B2C_ONLINE,
@@ -226,13 +226,17 @@ describe('Order Dispatch & Fulfillment Integration Tests (UC-BM-04 -> UC-BM-06)'
       orderStatus: ORDER_STATUS.PROCESSING
     });
 
-    const res = await request(app)
+    const dispatch = (orderStatus) => request(app)
       .patch(`/api/v1/orders/${order._id}/dispatch`)
       .set('Authorization', `Bearer ${managerToken}`)
-      .send({
-        serials: [testSerial.serialNumber],
-        orderStatus: ORDER_STATUS.READY_FOR_SHIPPING
-      });
+      .send({ serials: [testSerial.serialNumber], orderStatus });
+
+    expect((await dispatch(ORDER_STATUS.COMPLETED)).status).toBe(400);
+    expect((await dispatch(ORDER_STATUS.SHIPPING)).status).toBe(400);
+    expect((await dispatch(ORDER_STATUS.READY_FOR_PICKUP)).status).toBe(400);
+    expect((await Serial.findById(testSerial._id)).status).toBe(SERIAL_STATUS.IN_STOCK);
+
+    const res = await dispatch(ORDER_STATUS.READY_FOR_SHIPPING);
 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
