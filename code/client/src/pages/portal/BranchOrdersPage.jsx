@@ -127,9 +127,9 @@ export const BranchOrdersPage = () => {
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('ALL');
   const [missingSerialOnly, setMissingSerialOnly] = useState(false);
   const [orders, setOrders] = useState([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
+  const [ordersResult, setOrdersResult] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -186,62 +186,56 @@ export const BranchOrdersPage = () => {
     loadBranches();
   }, []);
 
-  const fetchOrders = useCallback(async () => {
-    setIsLoading(true);
-    setErrorMessage('');
-    try {
-      const params = {
-        limit: 500
-      };
-      if (isSuperAdmin && selectedBranchId) {
-        params.branchId = selectedBranchId;
-      }
-      if (orderTypeFilter === 'POS_STORE') {
-        params.orderType = 'POS_STORE';
-      } else if (orderTypeFilter === 'CLICK_COLLECT' || orderTypeFilter === 'DELIVERY') {
-        params.orderType = 'B2C_ONLINE';
-        params.fulfillmentMethod = orderTypeFilter;
-      }
-      if (orderStatusFilter !== 'ALL') {
-        params.orderStatus = orderStatusFilter;
-      }
-
-      const list = await orderService.getBranchOrders(params);
-      setOrders(Array.isArray(list) ? list : []);
-    } catch (err) {
-      setErrorMessage(
-        err?.response?.data?.error?.message ||
-          err?.message ||
-          'Không thể tải danh sách đơn hàng chi nhánh.'
-      );
-    } finally {
-      setIsLoading(false);
+  const ordersRequest = useMemo(() => {
+    const params = { limit: 500 };
+    if (isSuperAdmin && selectedBranchId) {
+      params.branchId = selectedBranchId;
     }
-  }, [isSuperAdmin, selectedBranchId, orderTypeFilter, orderStatusFilter]);
+    if (orderTypeFilter === 'POS_STORE') {
+      params.orderType = 'POS_STORE';
+    } else if (orderTypeFilter === 'CLICK_COLLECT' || orderTypeFilter === 'DELIVERY') {
+      params.orderType = 'B2C_ONLINE';
+      params.fulfillmentMethod = orderTypeFilter;
+    }
+    if (orderStatusFilter !== 'ALL') {
+      params.orderStatus = orderStatusFilter;
+    }
+    return { params, refreshCount };
+  }, [isSuperAdmin, selectedBranchId, orderTypeFilter, orderStatusFilter, refreshCount]);
+
+  const isLoading = ordersResult?.request !== ordersRequest;
+  const errorMessage = isLoading ? '' : ordersResult.error;
 
   useEffect(() => {
-    fetchOrders();
-  }, [fetchOrders]);
+    let active = true;
+    const loadOrders = async () => {
+      try {
+        const list = await orderService.getBranchOrders(ordersRequest.params);
+        if (!active) return;
+        setOrders(Array.isArray(list) ? list : []);
+        setOrdersResult({ request: ordersRequest, error: '' });
+      } catch (err) {
+        if (!active) return;
+        setOrdersResult({
+          request: ordersRequest,
+          error: err?.response?.data?.error?.message ||
+            err?.message ||
+            'Không thể tải danh sách đơn hàng chi nhánh.'
+        });
+      }
+    };
+    loadOrders();
+    return () => {
+      active = false;
+    };
+  }, [ordersRequest]);
 
-  useEffect(() => {
+  const refreshOrders = () => setRefreshCount((count) => count + 1);
+
+  const changeFilter = (setFilter, value) => {
+    setFilter(value);
     setCurrentPage(1);
-  }, [
-    selectedBranchId,
-    orderTypeFilter,
-    orderStatusFilter,
-    searchQuery,
-    timeMode,
-    filterDate,
-    filterMonth,
-    filterQuarter,
-    filterYear,
-    dateFrom,
-    dateTo,
-    staffFilter,
-    paymentStatusFilter,
-    paymentMethodFilter,
-    missingSerialOnly
-  ]);
+  };
 
   const staffOptions = useMemo(() => {
     const map = new Map();
@@ -364,6 +358,7 @@ export const BranchOrdersPage = () => {
     setPaymentMethodFilter('ALL');
     setMissingSerialOnly(false);
     setSearchQuery('');
+    setCurrentPage(1);
   };
 
   const paginatedOrders = useMemo(() => {
@@ -679,7 +674,7 @@ export const BranchOrdersPage = () => {
               <Building2 className="h-4 w-4 text-blue-400" />
               <select
                 value={selectedBranchId}
-                onChange={(e) => setSelectedBranchId(e.target.value)}
+                onChange={(e) => changeFilter(setSelectedBranchId, e.target.value)}
                 className="bg-slate-900 text-xs font-semibold text-slate-100 [color-scheme:dark] focus:outline-none"
               >
                 <option value="" className="bg-slate-900">
@@ -713,7 +708,7 @@ export const BranchOrdersPage = () => {
 
           <button
             type="button"
-            onClick={fetchOrders}
+            onClick={refreshOrders}
             disabled={isLoading}
             className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200 transition-colors"
           >
@@ -769,7 +764,7 @@ export const BranchOrdersPage = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setOrderTypeFilter(tab.id)}
+                onClick={() => changeFilter(setOrderTypeFilter, tab.id)}
                 className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
                   orderTypeFilter === tab.id
                     ? 'bg-blue-600 text-white shadow-sm'
@@ -787,7 +782,7 @@ export const BranchOrdersPage = () => {
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => changeFilter(setSearchQuery, e.target.value)}
                 placeholder="Tìm mã đơn, tên, số điện thoại hoặc mã Serial..."
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-10 pr-4 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
               />
@@ -813,7 +808,7 @@ export const BranchOrdersPage = () => {
             <Calendar className="h-3.5 w-3.5 text-blue-400 shrink-0" />
             <select
               value={timeMode}
-              onChange={(e) => setTimeMode(e.target.value)}
+              onChange={(e) => changeFilter(setTimeMode, e.target.value)}
               className="bg-transparent text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
             >
               <option value="ALL" className="bg-slate-900">Mọi thời gian</option>
@@ -829,7 +824,7 @@ export const BranchOrdersPage = () => {
               <input
                 type="date"
                 value={filterDate}
-                onChange={(e) => setFilterDate(e.target.value)}
+                onChange={(e) => changeFilter(setFilterDate, e.target.value)}
                 className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
               />
             )}
@@ -837,7 +832,7 @@ export const BranchOrdersPage = () => {
               <input
                 type="month"
                 value={filterMonth}
-                onChange={(e) => setFilterMonth(e.target.value)}
+                onChange={(e) => changeFilter(setFilterMonth, e.target.value)}
                 className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
               />
             )}
@@ -845,7 +840,7 @@ export const BranchOrdersPage = () => {
               <>
                 <select
                   value={filterQuarter}
-                  onChange={(e) => setFilterQuarter(Number(e.target.value))}
+                  onChange={(e) => changeFilter(setFilterQuarter, Number(e.target.value))}
                   className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none"
                 >
                   <option value={1}>Quý 1 (T1-T3)</option>
@@ -855,7 +850,7 @@ export const BranchOrdersPage = () => {
                 </select>
                 <select
                   value={filterYear}
-                  onChange={(e) => setFilterYear(Number(e.target.value))}
+                  onChange={(e) => changeFilter(setFilterYear, Number(e.target.value))}
                   className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none"
                 >
                   {yearOptions.map((y) => (
@@ -867,7 +862,7 @@ export const BranchOrdersPage = () => {
             {timeMode === 'YEAR' && (
               <select
                 value={filterYear}
-                onChange={(e) => setFilterYear(Number(e.target.value))}
+                onChange={(e) => changeFilter(setFilterYear, Number(e.target.value))}
                 className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none"
               >
                 {yearOptions.map((y) => (
@@ -880,14 +875,14 @@ export const BranchOrdersPage = () => {
                 <input
                   type="date"
                   value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
+                  onChange={(e) => changeFilter(setDateFrom, e.target.value)}
                   className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none"
                 />
                 <span className="text-slate-500 text-xs">→</span>
                 <input
                   type="date"
                   value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
+                  onChange={(e) => changeFilter(setDateTo, e.target.value)}
                   className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none"
                 />
               </>
@@ -897,7 +892,7 @@ export const BranchOrdersPage = () => {
           {/* Order Status */}
           <select
             value={orderStatusFilter}
-            onChange={(e) => setOrderStatusFilter(e.target.value)}
+            onChange={(e) => changeFilter(setOrderStatusFilter, e.target.value)}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none cursor-pointer"
           >
             <option value="ALL">Mọi trạng thái đơn</option>
@@ -915,7 +910,7 @@ export const BranchOrdersPage = () => {
           {/* Staff / Handler */}
           <select
             value={staffFilter}
-            onChange={(e) => setStaffFilter(e.target.value)}
+            onChange={(e) => changeFilter(setStaffFilter, e.target.value)}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none cursor-pointer"
           >
             <option value="ALL">Mọi người phụ trách</option>
@@ -930,7 +925,7 @@ export const BranchOrdersPage = () => {
           {/* Payment Status */}
           <select
             value={paymentStatusFilter}
-            onChange={(e) => setPaymentStatusFilter(e.target.value)}
+            onChange={(e) => changeFilter(setPaymentStatusFilter, e.target.value)}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none cursor-pointer"
           >
             <option value="ALL">Mọi trạng thái thanh toán</option>
@@ -943,7 +938,7 @@ export const BranchOrdersPage = () => {
           {/* Payment Method */}
           <select
             value={paymentMethodFilter}
-            onChange={(e) => setPaymentMethodFilter(e.target.value)}
+            onChange={(e) => changeFilter(setPaymentMethodFilter, e.target.value)}
             className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 focus:border-blue-500 focus:outline-none cursor-pointer"
           >
             <option value="ALL">Mọi phương thức</option>
@@ -955,7 +950,7 @@ export const BranchOrdersPage = () => {
           {/* Missing Serial Toggle */}
           <button
             type="button"
-            onClick={() => setMissingSerialOnly((prev) => !prev)}
+            onClick={() => changeFilter(setMissingSerialOnly, !missingSerialOnly)}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
               missingSerialOnly
                 ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
@@ -1899,7 +1894,7 @@ export const BranchOrdersPage = () => {
                 : `Đơn ${orderCode} đã sẵn sàng giao Shipper (READY_FOR_SHIPPING).`
             );
             setSerialAssignOrder(null);
-            await fetchOrders();
+            refreshOrders();
           } catch (err) {
             showToast(
               'error',

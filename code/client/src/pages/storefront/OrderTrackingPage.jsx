@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useEffectEvent } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import {
   Search,
@@ -34,6 +34,15 @@ const DELIVERY_LABELS = {
   RETURNED: 'Hàng đã về lại cửa hàng'
 };
 
+const getLookupError = (code, phone) => {
+  if (!code) return 'Vui lòng nhập Mã đơn hàng cần tra cứu.';
+  if (!phone) return 'Vui lòng nhập Số điện thoại người nhận để xác thực.';
+  if (!/^(0|\+84)(3|5|7|8|9)[0-9]{8}$/.test(phone)) {
+    return 'Số điện thoại không đúng định dạng di động Việt Nam (10 chữ số).';
+  }
+  return '';
+};
+
 export const OrderTrackingPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const urlOrderCode = searchParams.get('orderCode') || '';
@@ -41,60 +50,56 @@ export const OrderTrackingPage = () => {
 
   const [orderCode, setOrderCode] = useState(urlOrderCode);
   const [phone, setPhone] = useState(urlPhone);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [order, setOrder] = useState(null);
+  const [lookup, setLookup] = useState(() =>
+    urlOrderCode && urlPhone ? { code: urlOrderCode.trim(), phone: urlPhone.trim() } : null
+  );
+  const [lookupResult, setLookupResult] = useState(null);
+  const [submitError, setSubmitError] = useState('');
 
-  const fetchTracking = async (searchCode, searchPhone) => {
-    const code = (searchCode || orderCode).trim();
-    const cleanPhone = (searchPhone || phone).trim();
+  const validationError = lookup ? getLookupError(lookup.code, lookup.phone) : '';
+  const result = lookupResult?.lookup === lookup ? lookupResult : null;
+  const loading = Boolean(lookup && !validationError && !result);
+  const error = submitError || validationError || result?.error || '';
+  const order = result?.order ?? null;
 
-    if (!code) {
-      setError('Vui lòng nhập Mã đơn hàng cần tra cứu.');
-      return;
-    }
-
-    if (!cleanPhone) {
-      setError('Vui lòng nhập Số điện thoại người nhận để xác thực.');
-      return;
-    }
-
-    const phoneRegex = /^(0|\+84)(3|5|7|8|9)[0-9]{8}$/;
-    if (!phoneRegex.test(cleanPhone)) {
-      setError('Số điện thoại không đúng định dạng di động Việt Nam (10 chữ số).');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError('');
-      setOrder(null);
-
-      const result = await orderService.trackOrderPublic(code, cleanPhone);
-      setOrder(result);
-
-      // Cập nhật URL query params để tiện bookmark hoặc chia sẻ
+  const updateTrackingUrl = useEffectEvent((code, cleanPhone) => {
+    if (code !== urlOrderCode || cleanPhone !== urlPhone) {
       setSearchParams({ orderCode: code, phone: cleanPhone });
-    } catch (err) {
-      setError(
-        err?.response?.data?.error?.message ||
-          err?.response?.data?.message ||
-          'Không tìm thấy thông tin đơn hàng phù hợp với mã và số điện thoại đã cung cấp.'
-      );
-    } finally {
-      setLoading(false);
     }
-  };
+  });
 
   useEffect(() => {
-    if (urlOrderCode && urlPhone) {
-      fetchTracking(urlOrderCode, urlPhone);
-    }
-  }, []);
+    if (!lookup || validationError) return;
+    let active = true;
+    const fetchTracking = async () => {
+      try {
+        const order = await orderService.trackOrderPublic(lookup.code, lookup.phone);
+        if (!active) return;
+        setLookupResult({ lookup, order });
+        updateTrackingUrl(lookup.code, lookup.phone);
+      } catch (err) {
+        if (!active) return;
+        setLookupResult({
+          lookup,
+          error: err?.response?.data?.error?.message ||
+            err?.response?.data?.message ||
+            'Không tìm thấy thông tin đơn hàng phù hợp với mã và số điện thoại đã cung cấp.'
+        });
+      }
+    };
+    fetchTracking();
+    return () => {
+      active = false;
+    };
+  }, [lookup, validationError]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    fetchTracking();
+    const code = orderCode.trim();
+    const cleanPhone = phone.trim();
+    const error = getLookupError(code, cleanPhone);
+    setSubmitError(error);
+    if (!error) setLookup({ code, phone: cleanPhone });
   };
 
   const formatPrice = (price) => {
